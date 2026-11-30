@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import argparse
 import csv
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 from pathlib import Path
@@ -59,7 +59,10 @@ def load_json_rows(client: bigquery.Client, destination: str,
 def load_snodas_csv(client: bigquery.Client, csv_path: Path,
                     dataset: str, table_name: str,
                     cell_table: str | None = None,
-                    refresh_cells: bool = False) -> int:
+                    refresh_cells: bool = False,
+                    ingestion_time_partitioned: bool = False,
+                    write_disposition: str = bigquery.WriteDisposition.WRITE_TRUNCATE,
+                    table_expiration_days: int | None = None) -> int:
     config = CONFIG["snodas"]
     source_schema, columns = read_schema(config["source_schema"])
     cell_schema, _ = read_schema(config["cell_schema"])
@@ -112,10 +115,18 @@ def load_snodas_csv(client: bigquery.Client, csv_path: Path,
     data_id = f"{client.project}.{dataset}.{table_name}"
     cell_target = bigquery.Table(cell_id, schema=cell_schema)
     data_target = bigquery.Table(data_id, schema=data_schema)
-    data_target.time_partitioning = bigquery.TimePartitioning(
-        type_=bigquery.TimePartitioningType.DAY,
-        field="date",
-    )
+    if ingestion_time_partitioned:
+        # Keep the source observation date as data while partitioning by when
+        # BigQuery receives the rows. This lets historical backfills remain
+        # visible for the sandbox's retention window.
+        data_target.time_partitioning = bigquery.TimePartitioning(
+            type_=bigquery.TimePartitioningType.DAY,
+        )
+    else:
+        data_target.time_partitioning = bigquery.TimePartitioning(
+            type_=bigquery.TimePartitioningType.DAY,
+            field="date",
+        )
     client.create_table(cell_target, exists_ok=True)
     client.create_table(data_target, exists_ok=True)
     current_cells = client.get_table(cell_id)
@@ -125,10 +136,19 @@ def load_snodas_csv(client: bigquery.Client, csv_path: Path,
     else:
         print(f"Cell table already has {current_cells.num_rows:,} rows; leaving it unchanged")
 
-    for observation_date, daily_rows in sorted(rows_by_date.items()):
-        partition_id = observation_date.replace("-", "")
-        load_json_rows(client, f"{data_id}${partition_id}", data_schema,
-                       daily_rows, bigquery.WriteDisposition.WRITE_TRUNCATE)
+    if ingestion_time_partitioned:
+        load_json_rows(client, data_id, data_schema,
+                       [daily_row for daily_rows in rows_by_date.values()
+                        for daily_row in daily_rows], write_disposition)
+    else:
+        for observation_date, daily_rows in sorted(rows_by_date.items()):
+            partition_id = observation_date.replace("-", "")
+            load_json_rows(client, f"{data_id}${partition_id}", data_schema,
+                           daily_rows, bigquery.WriteDisposition.WRITE_TRUNCATE)
+    if table_expiration_days is not None:
+        target = client.get_table(data_id)
+        target.expires = datetime.now(timezone.utc) + timedelta(days=table_expiration_days)
+        client.update_table(target, ["expires"])
     return len(rows)
 
 
@@ -270,6 +290,15 @@ def main() -> None:
     parser.add_argument("--project", required=True, help="BigQuery project ID; auth uses Application Default Credentials")
     parser.add_argument("--dataset", required=True, help="Existing BigQuery dataset ID")
     parser.add_argument("--table", help="SNODAS daily data table name")
+    parser.add_argument("--ingestion-time-partitioned", action="store_true",
+                        help="Partition SNODAS rows by load time instead of observation date")
+    parser.add_argument("--write-disposition",
+                        choices=(bigquery.WriteDisposition.WRITE_TRUNCATE,
+                                 bigquery.WriteDisposition.WRITE_APPEND),
+                        default=bigquery.WriteDisposition.WRITE_TRUNCATE,
+                        help="SNODAS destination write mode")
+    parser.add_argument("--table-expiration-days", type=int,
+                        help="Set the SNODAS table to expire this many days from this load")
     parser.add_argument("--cell-table", default="snodas_cell", help="SNODAS cell metadata table")
     parser.add_argument("--refresh-cells", action="store_true",
                         help="Replace the cell metadata snapshot, even when the table already has rows")
@@ -288,7 +317,10 @@ def main() -> None:
     else:
         table_name = args.table or CONFIG[args.source]["default_table"]
         count = load_snodas_csv(client, args.csv, args.dataset, table_name,
-                                args.cell_table, args.refresh_cells)
+                                args.cell_table, args.refresh_cells,
+                                args.ingestion_time_partitioned,
+                                args.write_disposition,
+                                args.table_expiration_days)
         print(f"Loaded {count:,} cell-date rows into {args.project}.{args.dataset}.{table_name}")
         print(f"Cell metadata table: {args.project}.{args.dataset}.{args.cell_table}")
 

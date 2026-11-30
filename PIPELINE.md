@@ -4,6 +4,20 @@
 
 Fetches active Utah SNOTEL stations and daily SWE (`WTEQ`) and snow depth (`SNWD`) for an inclusive date range. The station snapshot is written as JSON and source observations are written as one row per station, date, and element.
 
+To backfill the same period as the documented SNODAS run, use the SNOTEL wrapper. Its defaults are inclusive dates 2025-10-01 through 2026-06-30. It considers Utah SNOTEL stations that are currently inactive too, then keeps only stations with observations during the requested window. This retains a station's available dates when its record covers only part of the period:
+
+```bash
+python scripts/backfill_snotel.py
+```
+
+Override the dates or destination as needed:
+
+```bash
+python scripts/backfill_snotel.py --start 2025-10-01 --end 2026-06-30 --project snowmap-515822 --dataset snowmap
+```
+
+The AWDB fetch and BigQuery load are rerunnable. Loading replaces only date partitions present in the fetched observations, so other dates are preserved. Use `--refresh-stations` to replace the BigQuery station metadata snapshot, or `--output` and `--metadata-output` to choose output paths.
+
 ```bash
 python scripts/fetch_awdb_snotel.py --start 2026-10-01 --end 2026-10-31
 ```
@@ -28,13 +42,15 @@ The destination dataset must already exist. The SNOTEL loader expects the long-f
 
 ### SNODAS date-range backfill
 
-`scripts/backfill_snodas.py` downloads each daily unmasked archive from the NSIDC HTTPS archive, extracts Utah cells, and loads the date partition into BigQuery. The dataset and project default to `snowmap` and `snowmap-515822`; override them when needed. The default boundary file is `data/raw/cb_2025_us_state_500k.zip`.
+`scripts/backfill_snodas.py` downloads each daily unmasked archive from the NSIDC HTTPS archive, extracts Utah cells, and loads the results into `snodas_data_sandbox` by default. The table keeps the SNODAS observation date in `date` and uses BigQuery ingestion-time partitioning, so historical rows remain visible in the BigQuery sandbox until its 60-day retention limit. The regular `snodas_data` table remains date-partitioned for non-sandbox use. The dataset and project default to `snowmap` and `snowmap-515822`; override them when needed. The default boundary file is `data/raw/cb_2025_us_state_500k.zip`.
 
 ```bash
 python scripts/backfill_snodas.py --start 2025-10-01 --end 2026-06-30 --workers 2
 ```
 
-The date bounds are inclusive. A CSV manifest at `data/processed/snodas_backfill_manifest.csv` records loaded dates and source dates with no archive. After an interruption, rerun with `--resume` to skip dates already marked loaded. Each daily partition is replaced safely, so reruns are idempotent. Two dates run concurrently by default; adjust with `--workers`. Successfully loaded temporary CSVs and newly downloaded archives are removed by default; use `--keep-csv` or `--keep-archives` to retain them. Existing cached archives are reused.
+The date bounds are inclusive. A CSV manifest at `data/processed/snodas_backfill_manifest.csv` records loaded dates and source dates with no archive. Downloads and extraction run concurrently (two dates by default); BigQuery loads run sequentially so the first file can replace the table and later files can append to the same ingestion-time partition. Each run rebuilds the requested date range, so `--resume` is accepted for compatibility but does not skip dates. Successfully loaded temporary CSVs and newly downloaded archives are removed by default; use `--keep-csv` or `--keep-archives` to retain them. Existing cached archives are reused.
+
+The backfill table expires after 59 days to comply with the sandbox limit. To query the backfill, use `snowmap-515822.snowmap.snodas_data_sandbox`; `date` is the observation date and `_PARTITIONDATE` is the BigQuery ingestion date. Long-term retention requires a project with billing enabled and an updated expiration policy.
 
 To update values or flags for a date range, fetch that range again and load the resulting CSV. For example, to refresh February 2025:
 

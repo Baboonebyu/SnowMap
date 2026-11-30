@@ -72,15 +72,11 @@ def fetch(start: date, end: date, output: Path, metadata_output: Path,
                 and str(s.get("networkCode", "")).upper() == "SNTL"]
     if not stations:
         raise ValueError("AWDB returned no Utah SNOTEL stations")
-    metadata_output.parent.mkdir(parents=True, exist_ok=True)
-    metadata_output.write_text(json.dumps({"source_url": stations_url,
-        "retrieved_at_utc": datetime.now(timezone.utc).isoformat(), "stations": stations},
-        indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-
     retrieved = datetime.now(timezone.utc).isoformat()
     output.parent.mkdir(parents=True, exist_ok=True)
     count = 0
     skipped_missing_date = 0
+    stations_with_observations: set[str] = set()
     with output.open("w", newline="", encoding="utf-8") as target:
         writer = csv.DictWriter(target, fieldnames=DAILY_COLUMNS)
         writer.writeheader()
@@ -128,9 +124,12 @@ def fetch(start: date, end: date, output: Path, metadata_output: Path,
                             continue
                         observation_date = raw_date[:10]
                         try:
-                            observation_date = date.fromisoformat(observation_date).isoformat()
+                            parsed_date = date.fromisoformat(observation_date)
                         except ValueError as error:
                             raise ValueError(f"Unexpected AWDB observation date: {raw_date!r}") from error
+                        if not start <= parsed_date <= end:
+                            continue
+                        observation_date = parsed_date.isoformat()
 
                         flags = item.get("flags")
                         if flags is None:
@@ -147,7 +146,13 @@ def fetch(start: date, end: date, output: Path, metadata_output: Path,
                             "flags_json": "" if flags is None else json.dumps(flags, separators=(",", ":")),
                             "retrieved_at_utc": retrieved,
                         })
+                        stations_with_observations.add(triplet)
                         count += 1
+    stations_in_period = [s for s in stations if str(s["stationTriplet"]) in stations_with_observations]
+    metadata_output.parent.mkdir(parents=True, exist_ok=True)
+    metadata_output.write_text(json.dumps({"source_url": stations_url,
+        "retrieved_at_utc": datetime.now(timezone.utc).isoformat(), "stations": stations_in_period},
+        indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
     if skipped_missing_date:
         print(f"Skipped AWDB entries with no observation date: {skipped_missing_date:,}")
     return count

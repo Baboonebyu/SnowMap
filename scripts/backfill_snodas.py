@@ -59,7 +59,10 @@ def save_manifest(path: Path, records: dict[str, dict[str, str]]) -> None:
 
 def is_tar(path: Path) -> bool:
     try:
-        with tarfile.open(path, "r:"):
+        with tarfile.open(path, "r:") as archive:
+            # Opening the header alone accepts truncated files. Read all member
+            # headers so a damaged cached download is fetched again.
+            archive.getmembers()
             return True
     except (tarfile.TarError, OSError):
         return False
@@ -68,9 +71,15 @@ def is_tar(path: Path) -> bool:
 def download_archive(url: str, destination: Path) -> tuple[bool, bool]:
     """Return (downloaded_now, source_missing); retain partial files only on success."""
     if destination.exists():
-        if not is_tar(destination):
-            raise ValueError(f"Existing archive is not a readable tar: {destination}")
-        return False, False
+        if is_tar(destination):
+            return False, False
+        # Keep a damaged cached download for inspection, then fetch a clean copy.
+        corrupt_copy = destination.with_suffix(destination.suffix + ".corrupt")
+        if corrupt_copy.exists():
+            corrupt_copy = destination.with_name(
+                f"{destination.name}.{int(time.time())}.corrupt"
+            )
+        destination.replace(corrupt_copy)
 
     destination.parent.mkdir(parents=True, exist_ok=True)
     partial = destination.with_suffix(destination.suffix + ".part")
@@ -124,7 +133,7 @@ def run_command(command: list[str]) -> str:
     return result.stdout
 
 
-def process_day(day: date, index: int, total: int, args: argparse.Namespace) -> dict[str, str]:
+def process_day(day: date, index: int, total: int, args: argparse.Namespace):
     day_key = day.isoformat()
     url = archive_url(day)
     archive = args.raw_dir / f"SNODAS_unmasked_{day:%Y%m%d}.tar"
@@ -135,40 +144,31 @@ def process_day(day: date, index: int, total: int, args: argparse.Namespace) -> 
         downloaded_now, source_missing = download_archive(url, archive)
         if source_missing:
             print(f"[{index}/{total}] {day_key}: no source archive; skipped", flush=True)
-            return {
+            return ({
                 "date": day_key, "status": "missing_source", "rows": "0",
                 "source_url": url, "archive_cached": "false",
-            }
+            }, None)
 
         run_command([
             sys.executable, str(ROOT / "scripts" / "extract_snodas_utah.py"),
             "--archive", str(archive), "--boundary-zip", str(args.boundary_zip),
             "--output", str(output_csv),
         ])
-        output = run_command([
-            sys.executable, str(ROOT / "scripts" / "load_bigquery.py"),
-            "snodas", str(output_csv), "--project", args.project,
-            "--dataset", args.dataset,
-        ])
-        match = re.search(r"Loaded ([\d,]+) cell-date rows", output)
-        row_count = match.group(1).replace(",", "") if match else ""
-        if not args.keep_csv:
-            output_csv.unlink(missing_ok=True)
         if downloaded_now and not args.keep_archives:
             archive.unlink(missing_ok=True)
-        print(f"[{index}/{total}] {day_key}: loaded {row_count or 'unknown'} rows", flush=True)
-        return {
-            "date": day_key, "status": "loaded", "rows": row_count,
+        print(f"[{index}/{total}] {day_key}: extracted; queued for BigQuery", flush=True)
+        return ({
+            "date": day_key, "status": "extracted", "rows": "",
             "source_url": url,
             "archive_cached": str(not downloaded_now).lower(),
-        }
+        }, output_csv)
     except Exception as error:
         print(f"[{index}/{total}] {day_key}: failed ({type(error).__name__})", flush=True)
-        return {
+        return ({
             "date": day_key, "status": f"failed_{type(error).__name__}",
             "rows": "", "source_url": url,
             "archive_cached": str(not downloaded_now).lower(),
-        }
+        }, None)
 
 
 def main() -> None:
@@ -184,9 +184,13 @@ def main() -> None:
     parser.add_argument("--processed-dir", type=Path, default=DEFAULT_PROCESSED_DIR)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--resume", action="store_true",
-                        help="Skip dates already marked loaded in the manifest")
+                        help="Accepted for compatibility; the full table is rebuilt on each run")
+    parser.add_argument("--table", default="snodas_data_sandbox",
+                        help="Ingestion-time-partitioned SNODAS destination table")
+    parser.add_argument("--append", action="store_true",
+                        help="Append daily loads to an existing table instead of truncating it first")
     parser.add_argument("--workers", type=int, default=2,
-                        help="Number of dates to download, extract, and load concurrently (default: 2)")
+                        help="Number of dates to download and extract concurrently (default: 2)")
     parser.add_argument("--keep-archives", action="store_true",
                         help="Keep archives downloaded by this run after successful loads")
     parser.add_argument("--keep-csv", action="store_true",
@@ -205,31 +209,74 @@ def main() -> None:
     args.processed_dir.mkdir(parents=True, exist_ok=True)
 
     total = (args.end - args.start).days + 1
+    if args.resume and not args.append:
+        print("--resume does not skip dates for the sandbox table; the full range is reloaded",
+              flush=True)
     pending = []
     for index, day in enumerate(dates_between(args.start, args.end), start=1):
-        if args.resume and records.get(day.isoformat(), {}).get("status") == "loaded":
-            print(f"[{index}/{total}] {day.isoformat()}: already loaded; skipped", flush=True)
-        else:
-            pending.append((index, day))
+        pending.append((index, day))
 
     failures = 0
+    extracted_csvs: dict[str, Path] = {}
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
         futures = {
             executor.submit(process_day, day, index, total, args): day
             for index, day in pending
         }
         for future in as_completed(futures):
-            result = future.result()
+            result, output_csv = future.result()
             records[result["date"]] = result
             save_manifest(args.manifest, records)
-            failures += result["status"].startswith("failed_")
+            if result["status"].startswith("failed_"):
+                failures += 1
+            elif output_csv is not None:
+                extracted_csvs[result["date"]] = output_csv
 
-    loaded = sum(1 for row in records.values() if row["status"] == "loaded")
-    missing = sum(1 for row in records.values() if row["status"] == "missing_source")
-    print(f"Backfill complete: {loaded} loaded dates; {missing} dates had no source archive")
-    print(f"Manifest: {args.manifest}")
     if failures:
-        raise SystemExit(f"{failures} date(s) failed; rerun with --resume after resolving the issue")
+        raise SystemExit(
+            f"{failures} date(s) failed during download/extraction; no BigQuery loads were started"
+        )
+
+    loaded_dates = 0
+    load_items = sorted(extracted_csvs.items())
+    for load_index, (day_key, csv_path) in enumerate(load_items):
+        write_disposition = (
+            "WRITE_APPEND" if args.append or loaded_dates > 0 else "WRITE_TRUNCATE"
+        )
+        try:
+            command = [
+                sys.executable, str(ROOT / "scripts" / "load_bigquery.py"),
+                "snodas", str(csv_path), "--project", args.project,
+                "--dataset", args.dataset, "--table", args.table,
+                "--ingestion-time-partitioned",
+                "--write-disposition", write_disposition,
+            ]
+            if load_index == len(load_items) - 1:
+                # The sandbox requires an expiration shorter than 60 days.
+                command.extend(["--table-expiration-days", "59"])
+            output = run_command(command)
+            match = re.search(r"Loaded ([\d,]+) cell-date rows", output)
+            row_count = match.group(1).replace(",", "") if match else ""
+            records[day_key].update(status="loaded", rows=row_count)
+            save_manifest(args.manifest, records)
+            if not args.keep_csv:
+                csv_path.unlink(missing_ok=True)
+            print(f"{day_key}: loaded {row_count or 'unknown'} rows ({write_disposition})",
+                  flush=True)
+            loaded_dates += 1
+        except Exception as error:
+            records[day_key].update(status=f"failed_{type(error).__name__}", rows="")
+            save_manifest(args.manifest, records)
+            print(f"{day_key}: BigQuery load failed ({type(error).__name__})", flush=True)
+            raise SystemExit(
+                "BigQuery load stopped; inspect the manifest before retrying the date range"
+            )
+
+    missing = sum(1 for _, day in pending
+                  if records.get(day.isoformat(), {}).get("status") == "missing_source")
+    print(f"Backfill complete: {loaded_dates} loaded dates; {missing} dates had no source archive")
+    print(f"BigQuery table: {args.project}.{args.dataset}.{args.table}")
+    print(f"Manifest: {args.manifest}")
 
 
 if __name__ == "__main__":
