@@ -7,8 +7,8 @@
 |11/25/26/ | 2 hours|  Got some snowtel data uploaded and defined the schema|
 |11/26/26/ | 30 min|  Got some snowdas data uploaded and defined the schema|
 |11/27/26/ | 4.5 hour|  Got some historical snowdas downloaded/uploaded. had to redo it as big query kept deleting data |
-|11/30/26 |       |          |     
-
+|11/30/26 | 1 hour 10 min | Got this years data uploaded and worked on the input script Now i have issues with my data and duplicate tables         |
+| 12/2/26||Figure out how to fix my duplicate data|
 
 
 

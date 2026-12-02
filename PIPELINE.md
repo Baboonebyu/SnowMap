@@ -18,6 +18,22 @@ python scripts/backfill_snotel.py --start 2025-10-01 --end 2026-06-30 --project 
 
 The AWDB fetch and BigQuery load are rerunnable. Loading replaces only date partitions present in the fetched observations, so other dates are preserved. Use `--refresh-stations` to replace the BigQuery station metadata snapshot, or `--output` and `--metadata-output` to choose output paths.
 
+### Daily SNOTEL update
+
+Run `scripts/update_snotel_daily.py` once each day after AWDB has published its latest daily observations. It reads `MAX(observation_date)` from the destination daily table and fetches through yesterday, starting seven days before that maximum by default. The overlap refreshes provisional values and flags; reruns replace the same date partitions. When the table is missing or empty, it starts at `--initial-start` (default `2025-10-01`). BigQuery auth uses Application Default Credentials, and the dataset must already exist.
+
+```bash
+python scripts/update_snotel_daily.py --project snowmap-515822 --dataset snowmap
+```
+
+Example crontab entry (runs daily at 7:30 AM Mountain time; set the host timezone accordingly):
+
+```cron
+30 7 * * * cd /path/to/SnowMap && /path/to/python scripts/update_snotel_daily.py --project snowmap-515822 --dataset snowmap >> data/processed/snotel_daily_cron.log 2>&1
+```
+
+Use `--lookback-days 0` to begin exactly at the latest loaded date, or `--initial-start YYYY-MM-DD` to choose the bootstrap date. Set `--end YYYY-MM-DD` to override yesterday when running manually. If the computed start date is after the end date, the script exits without fetching.
+
 ```bash
 python scripts/fetch_awdb_snotel.py --start 2026-10-01 --end 2026-10-31
 ```
@@ -28,29 +44,45 @@ The observations CSV contains only the date, station identifiers and location, e
 
 Create a BigQuery dataset in advance. `schemas/snotel_station.json` and `schemas/snotel_daily.json` define the ERD's two SNOTEL tables. `snotel_station` has one row per station, keyed by `station_triplet`, with station ID, name, coordinates, and elevation. `snotel_daily` has one row per station and date, keyed by `(station_triplet, observation_date)` and partitioned by `observation_date`. Each daily row stores snow depth and SWE rounded to whole millimeters, their quality flags, and the retrieval time. It uses load jobs rather than DML: station metadata loads when the station table is empty and stays unchanged on later runs; pass `--refresh-stations` to replace it. Each run overwrites only daily date partitions present in the CSV, preserving other dates and making overlapping reruns idempotent.
 
-SNODAS follows the ERD with two tables. `snodas_cell` stores one row per grid cell (`id`, latitude, and longitude); its stable numeric ID is `grid_row * 2^32 + grid_col`. `snodas_data` stores one row per cell and date (`cell_id`, `date`, snow depth, and SWE) and is partitioned by `date`. The loader uses BigQuery load jobs: it populates the cell table when empty and replaces only the date partitions included in the CSV. Reruns therefore update daily observations without DML. Pass `--refresh-cells` to replace the cell metadata snapshot. `schemas/snodas_source.json` describes the extractor CSV, while `schemas/snodas_cell.json` and `schemas/snodas_data.json` describe the ERD-aligned destination tables.
+SNODAS uses `snodas_cell` for grid-cell metadata and `snodas_data_sandbox` for observations. The observation table is ingestion-time partitioned. Backfill and daily updater runs check which observation dates already exist and append only missing dates, so reruns do not add duplicates. Pass `--refresh-cells` to replace the cell metadata snapshot.
 
 Install the BigQuery client and authenticate with Application Default Credentials (for example, `gcloud auth application-default login` locally). No service-account key belongs in this repository.
 
 ```bash
 python -m pip install -r requirements.txt
 python scripts/load_bigquery.py snotel data/processed/snotel_daily_awdb.csv --project snowmap-515822 --dataset snowmap
-python scripts/load_bigquery.py snodas data/processed/snodas_utah_20261031.csv --project YOUR_PROJECT --dataset YOUR_DATASET
+python scripts/load_bigquery.py snodas data/processed/snodas_utah_20261031.csv --project YOUR_PROJECT --dataset YOUR_DATASET --table snodas_data_sandbox
 ```
 
-The destination dataset must already exist. The SNOTEL loader expects the long-form AWDB CSV from `fetch_awdb_snotel.py`; its exact source headers are validated before loading. The SNODAS loader expects the existing extractor's eight-column CSV and creates or updates `snodas_cell` and `snodas_data`.
+The destination dataset must already exist. The SNOTEL loader expects the long-form AWDB CSV from `fetch_awdb_snotel.py`; its exact source headers are validated before loading. The SNODAS loader expects the extractor's eight-column CSV and creates or updates `snodas_cell` and the observation table. For rerunnable SNODAS uploads, use the backfill or daily updater; a direct loader invocation appends the CSV rows as provided.
 
 ### SNODAS date-range backfill
 
-`scripts/backfill_snodas.py` downloads each daily unmasked archive from the NSIDC HTTPS archive, extracts Utah cells, and loads the results into `snodas_data_sandbox` by default. The table keeps the SNODAS observation date in `date` and uses BigQuery ingestion-time partitioning, so historical rows remain visible in the BigQuery sandbox until its 60-day retention limit. The regular `snodas_data` table remains date-partitioned for non-sandbox use. The dataset and project default to `snowmap` and `snowmap-515822`; override them when needed. The default boundary file is `data/raw/cb_2025_us_state_500k.zip`.
+`scripts/backfill_snodas.py` downloads daily unmasked archives from the NSIDC HTTPS archive, extracts Utah cells, and appends only observation dates not already in `snodas_data_sandbox`. The table is partitioned by ingestion time. It checks dates across the requested range, so missing dates between loaded dates are filled too. The destination dataset must already exist. The project and dataset default to `snowmap-515822` and `snowmap`; override them when needed. The default boundary file is `data/raw/cb_2025_us_state_500k.zip`.
 
 ```bash
 python scripts/backfill_snodas.py --start 2025-10-01 --end 2026-06-30 --workers 2
 ```
 
-The date bounds are inclusive. A CSV manifest at `data/processed/snodas_backfill_manifest.csv` records loaded dates and source dates with no archive. Downloads and extraction run concurrently (two dates by default); BigQuery loads run sequentially so the first file can replace the table and later files can append to the same ingestion-time partition. Each run rebuilds the requested date range, so `--resume` is accepted for compatibility but does not skip dates. Successfully loaded temporary CSVs and newly downloaded archives are removed by default; use `--keep-csv` or `--keep-archives` to retain them. Existing cached archives are reused.
+The date bounds are inclusive. A CSV manifest at `data/processed/snodas_backfill_manifest.csv` records loaded dates and source dates with no archive. Dates already present in BigQuery are skipped; missing dates in the requested range are downloaded and appended. Downloads and extraction run concurrently (two dates by default); BigQuery loads run sequentially. `--resume` is accepted for compatibility and does not change this behavior. Successfully loaded temporary CSVs and newly downloaded archives are removed by default; use `--keep-csv` or `--keep-archives` to retain them. Existing cached archives are reused.
 
-The backfill table expires after 59 days to comply with the sandbox limit. To query the backfill, use `snowmap-515822.snowmap.snodas_data_sandbox`; `date` is the observation date and `_PARTITIONDATE` is the BigQuery ingestion date. Long-term retention requires a project with billing enabled and an updated expiration policy.
+The loader sets the raw table to expire 59 days after the latest successful load; regular runs refresh that expiration. Query `snowmap-515822.snowmap.snodas_data_sandbox` directly; each loaded observation date appears once.
+
+### Daily SNODAS update
+
+Run `scripts/update_snodas_daily.py` each morning. It checks the previous day plus the two preceding days by default, downloading and appending only dates not already in `snodas_data_sandbox`. This retries recent dates whose archives were missing while leaving loaded dates untouched.
+
+```bash
+python scripts/update_snodas_daily.py --project snowmap-515822 --dataset snowmap
+```
+
+Example crontab entry for a daily 10:00 AM Mountain run (set the host or cron timezone to Mountain time):
+
+```cron
+0 10 * * * cd /path/to/SnowMap && /path/to/python scripts/update_snodas_daily.py --project snowmap-515822 --dataset snowmap >> data/processed/snodas_daily_cron.log 2>&1
+```
+
+Set `--lookback-days 0` to load only yesterday, or increase it if source files are often delayed. The boundary ZIP must exist at `data/raw/cb_2025_us_state_500k.zip` unless `--boundary-zip` is provided. The destination table is set to expire 59 days after the last successful load to meet the current sandbox limit; the daily job refreshes that expiration.
 
 To update values or flags for a date range, fetch that range again and load the resulting CSV. For example, to refresh February 2025:
 

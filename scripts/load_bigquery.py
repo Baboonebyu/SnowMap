@@ -18,7 +18,7 @@ CONFIG = {
         "cell_schema": ROOT / "schemas" / "snodas_cell.json",
         "data_schema": ROOT / "schemas" / "snodas_data.json",
         "cell_table": "snodas_cell",
-        "default_table": "snodas_data",
+        "default_table": "snodas_data_sandbox",
     },
 }
 
@@ -60,8 +60,8 @@ def load_snodas_csv(client: bigquery.Client, csv_path: Path,
                     dataset: str, table_name: str,
                     cell_table: str | None = None,
                     refresh_cells: bool = False,
-                    ingestion_time_partitioned: bool = False,
-                    write_disposition: str = bigquery.WriteDisposition.WRITE_TRUNCATE,
+                    ingestion_time_partitioned: bool = True,
+                    write_disposition: str = bigquery.WriteDisposition.WRITE_APPEND,
                     table_expiration_days: int | None = None) -> int:
     config = CONFIG["snodas"]
     source_schema, columns = read_schema(config["source_schema"])
@@ -290,12 +290,13 @@ def main() -> None:
     parser.add_argument("--project", required=True, help="BigQuery project ID; auth uses Application Default Credentials")
     parser.add_argument("--dataset", required=True, help="Existing BigQuery dataset ID")
     parser.add_argument("--table", help="SNODAS daily data table name")
-    parser.add_argument("--ingestion-time-partitioned", action="store_true",
-                        help="Partition SNODAS rows by load time instead of observation date")
+    parser.add_argument("--ingestion-time-partitioned",
+                        action=argparse.BooleanOptionalAction, default=True,
+                        help="Partition SNODAS rows by load time (default)")
     parser.add_argument("--write-disposition",
                         choices=(bigquery.WriteDisposition.WRITE_TRUNCATE,
                                  bigquery.WriteDisposition.WRITE_APPEND),
-                        default=bigquery.WriteDisposition.WRITE_TRUNCATE,
+                        default=bigquery.WriteDisposition.WRITE_APPEND,
                         help="SNODAS destination write mode")
     parser.add_argument("--table-expiration-days", type=int,
                         help="Set the SNODAS table to expire this many days from this load")

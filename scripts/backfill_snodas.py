@@ -15,6 +15,9 @@ import time
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
+from google.api_core.exceptions import NotFound
+from google.cloud import bigquery
+
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCHIVE_ROOT = "https://noaadata.apps.nsidc.org/NOAA/G02158/unmasked"
@@ -36,6 +39,31 @@ def archive_url(day: date) -> str:
     month_folder = day.strftime("%m_%b")
     filename = f"SNODAS_unmasked_{day:%Y%m%d}.tar"
     return f"{ARCHIVE_ROOT}/{day:%Y}/{month_folder}/{filename}"
+
+
+def existing_observation_dates(args: argparse.Namespace) -> set[date]:
+    client = bigquery.Client(project=args.project)
+    table_id = f"{args.project}.{args.dataset}.{args.table}"
+    try:
+        client.get_table(table_id)
+    except NotFound:
+        return set()
+
+    ingestion_filter = (
+        "AND _PARTITIONTIME >= TIMESTAMP_SUB(CURRENT_TIMESTAMP(), INTERVAL 60 DAY)"
+        if args.ingestion_time_partitioned else ""
+    )
+    query = f"""
+        SELECT DISTINCT `date`
+        FROM `{table_id}`
+        WHERE `date` BETWEEN @start_date AND @end_date
+        {ingestion_filter}
+    """
+    job_config = bigquery.QueryJobConfig(query_parameters=[
+        bigquery.ScalarQueryParameter("start_date", "DATE", args.start),
+        bigquery.ScalarQueryParameter("end_date", "DATE", args.end),
+    ])
+    return {row.date for row in client.query(query, job_config=job_config).result()}
 
 
 def load_manifest(path: Path) -> dict[str, dict[str, str]]:
@@ -184,11 +212,14 @@ def main() -> None:
     parser.add_argument("--processed-dir", type=Path, default=DEFAULT_PROCESSED_DIR)
     parser.add_argument("--manifest", type=Path, default=DEFAULT_MANIFEST)
     parser.add_argument("--resume", action="store_true",
-                        help="Accepted for compatibility; the full table is rebuilt on each run")
+                        help="Accepted for compatibility; it does not skip dates")
     parser.add_argument("--table", default="snodas_data_sandbox",
-                        help="Ingestion-time-partitioned SNODAS destination table")
-    parser.add_argument("--append", action="store_true",
-                        help="Append daily loads to an existing table instead of truncating it first")
+                        help="SNODAS destination table (default: snodas_data_sandbox)")
+    parser.add_argument("--append", action="store_true", default=True,
+                        help="Accepted for compatibility; missing dates are always appended")
+    parser.add_argument("--ingestion-time-partitioned",
+                        action=argparse.BooleanOptionalAction, default=True,
+                        help="Use ingestion-time partitioning (default for the sandbox table)")
     parser.add_argument("--workers", type=int, default=2,
                         help="Number of dates to download and extract concurrently (default: 2)")
     parser.add_argument("--keep-archives", action="store_true",
@@ -209,12 +240,20 @@ def main() -> None:
     args.processed_dir.mkdir(parents=True, exist_ok=True)
 
     total = (args.end - args.start).days + 1
-    if args.resume and not args.append:
-        print("--resume does not skip dates for the sandbox table; the full range is reloaded",
+    if args.resume:
+        print("--resume is accepted for compatibility; dates already in BigQuery are skipped",
               flush=True)
+    already_loaded = existing_observation_dates(args)
     pending = []
     for index, day in enumerate(dates_between(args.start, args.end), start=1):
+        if day in already_loaded:
+            continue
         pending.append((index, day))
+    skipped = total - len(pending)
+    if skipped:
+        print(f"Skipping {skipped} date(s) already present in BigQuery", flush=True)
+    if not pending:
+        print("All dates in the requested range are already loaded", flush=True)
 
     failures = 0
     extracted_csvs: dict[str, Path] = {}
@@ -240,19 +279,21 @@ def main() -> None:
     loaded_dates = 0
     load_items = sorted(extracted_csvs.items())
     for load_index, (day_key, csv_path) in enumerate(load_items):
-        write_disposition = (
-            "WRITE_APPEND" if args.append or loaded_dates > 0 else "WRITE_TRUNCATE"
-        )
+        write_disposition = "WRITE_APPEND"
         try:
             command = [
                 sys.executable, str(ROOT / "scripts" / "load_bigquery.py"),
                 "snodas", str(csv_path), "--project", args.project,
                 "--dataset", args.dataset, "--table", args.table,
-                "--ingestion-time-partitioned",
                 "--write-disposition", write_disposition,
             ]
+            command.append(
+                "--ingestion-time-partitioned"
+                if args.ingestion_time_partitioned
+                else "--no-ingestion-time-partitioned"
+            )
             if load_index == len(load_items) - 1:
-                # The sandbox requires an expiration shorter than 60 days.
+                # Keep the destination table inside the BigQuery sandbox limit.
                 command.extend(["--table-expiration-days", "59"])
             output = run_command(command)
             match = re.search(r"Loaded ([\d,]+) cell-date rows", output)
