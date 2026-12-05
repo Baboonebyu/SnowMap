@@ -1,0 +1,9 @@
+.git
+.vscode
+__pycache__
+*.py[cod]
+*.log
+*.md
+AGENTS.md
+data
+images
