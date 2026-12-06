@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 !.env.sample
+/web/config/map-config.local.js
 *.pem
 *.key
 *.p12

@@ -1,0 +1,100 @@
+﻿<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7f5">
+  <title>SnowMap | Utah snowpack</title>
+  <link rel="stylesheet" href="styles.css?v=20261205-8">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="SnowMap home">
+        <span class="brand-mark" aria-hidden="true"><span></span><span></span><span></span></span>
+        <span>snow<span class="brand-light">map</span></span>
+      </a>
+      <nav class="topnav" aria-label="Main navigation">
+        <a class="nav-active" href="#map">Explore</a>
+        <a href="#about">About the data</a>
+      </nav>
+      <div class="topbar-status"><span class="status-dot"></span> Utah <span class="status-divider">/</span> Processed data</div>
+    </header>
+
+    <main>
+      <section class="intro" id="about">
+        <div>
+          <p class="eyebrow">UTAH SNOWPACK MONITOR</p>
+          <h1>See what's happening<br class="mobile-break"> in the snow.</h1>
+          <p class="intro-copy">Daily snow water equivalent and snow depth across Utah, alongside on-the-ground SNOTEL observations.</p>
+        </div>
+          <div class="updated-card"><span class="updated-icon">&#8635;</span><span><small>DATA THROUGH</small><strong id="updated-date">October 31, 2026</strong></span></div>
+      </section>
+
+      <section class="dashboard" id="map">
+        <aside class="sidebar">
+          <div class="panel-heading"><div><p class="eyebrow">MAP CONTROLS</p><h2>Explore conditions</h2></div><span class="panel-number">01</span></div>
+          <label class="field-label" for="date-select">Observation date</label>
+          <div class="select-wrap"><select id="date-select" aria-label="Observation date"><option value="2026-10-31">October 31, 2026</option></select><span class="select-chevron">&#8996;</span></div>
+
+          <div class="field-label metric-label">Show measurement</div>
+          <div class="segmented" role="group" aria-label="Measurement">
+            <button type="button" class="segment" data-metric="swe" aria-pressed="false">Snow water<br>equivalent</button>
+            <button type="button" class="segment selected" data-metric="depth" aria-pressed="true">Snow<br>depth</button>
+          </div>
+
+          <div class="legend-block">
+            <div class="legend-title"><span id="legend-name">Snow water equivalent</span><span id="legend-unit">mm</span></div>
+            <div class="legend-ramp"></div>
+            <div class="legend-ticks"><span>0</span><span>10</span><span>50</span><span>200+</span></div>
+            <label class="palette-control" for="color-palette-select">Color style</label>
+            <select id="color-palette-select" aria-label="Snow color style">
+              <option value="classic">Classic blues</option>
+              <option value="arctic">Arctic contrast</option>
+              <option value="spectrum">Blue to amber</option>
+              <option value="warm">White to red</option>
+            </select>
+          </div>
+
+          <div class="layer-row">
+            <div class="layer-symbol grid-symbol"><span></span></div>
+            <div class="layer-text"><strong>SNODAS grid</strong><small>Modeled daily estimate</small></div>
+            <label class="switch" aria-label="Show SNODAS snow grid"><input id="snow-toggle" type="checkbox" checked><span></span></label>
+          </div>
+          <div class="layer-row station-row">
+            <div class="layer-symbol station-symbol"><span></span></div>
+            <div class="layer-text"><strong>SNOTEL stations</strong><small>Station observations</small></div>
+            <label class="switch" aria-label="Show SNOTEL stations"><input id="station-toggle" type="checkbox" checked><span></span></label>
+          </div>
+
+          <div class="sidebar-note"><span class="note-mark">i</span><p>SNODAS is a modeled estimate. SNOTEL values come from monitoring stations and may be provisional.</p></div>
+          <div class="data-source"><span>DATA SOURCES</span><strong><a href="https://www.nohrsc.noaa.gov/archived_data/" target="_blank" rel="noopener noreferrer" title="Learn about NOAA SNODAS and its archived data">NOAA SNODAS</a> <i>&#183;</i> <a href="https://www.nrcs.usda.gov/state-offices/utah/what-is-a-snotel-station" target="_blank" rel="noopener noreferrer" title="Learn how NRCS SNOTEL stations measure snowpack">NRCS SNOTEL</a></strong></div>
+        </aside>
+
+        <section class="map-panel" aria-label="Utah snowpack map">
+          <div class="map-toolbar"><div><span class="map-kicker">SNOWPACK OVERVIEW</span><h2>Utah <span>&#183;</span> <span id="map-date">October 31, 2026</span></h2></div><div class="map-actions"><button type="button" id="reset-map" class="map-action" aria-label="Reset map view" title="Reset map view">&#8982;</button><button type="button" class="map-action" aria-label="Map layers" title="Map layers">&#9707;</button></div></div>
+          <div class="map-canvas" id="map-canvas">
+            <div id="google-map" role="img" aria-label="Interactive map of Utah with snowpack grid and SNOTEL stations"></div>
+            <div class="map-tooltip" id="map-tooltip" role="status"></div>
+            <div class="zoom-controls"><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="zoom-out" type="button" aria-label="Zoom out">&#8722;</button></div>
+            <div class="map-attribution">SNODAS grid <span>&#183;</span> 2026-10-31 processed data</div>
+          </div>
+          <div class="map-footer"><div class="map-summary"><span class="summary-pulse"></span><span id="summary-copy">Snowpack is deepest in the central and northern high country.</span></div><button type="button" class="share-button" id="share-button">&#8599; <span>Share view</span></button></div>
+        </section>
+      </section>
+
+      <section class="stats-row" aria-label="Daily summary">
+        <article class="stat-card median-card"><span class="stat-label">UTAH MEDIAN <button type="button" class="stat-info" id="median-info" aria-label="About the Utah median" aria-expanded="false" aria-controls="median-info-copy">i</button></span><div><strong id="median-value">&#8212;</strong><span id="median-unit">mm</span></div><small>Across mapped cells</small><p id="median-info-copy" class="stat-info-copy" hidden>Median snow water equivalent or snow depth across the mapped SNODAS grid cells for the selected measurement.</p></article>
+        <article class="stat-card"><span class="stat-label">SNOTEL STATIONS</span><div><strong id="station-count">&#8212;</strong><span>in processed file</span></div><small>Utah observations for this date</small></article>
+        <article class="stat-card trend-card"><span class="stat-label">SNOW COVERED CELLS</span><div><strong id="snow-cell-count">&#8212;</strong><span>SNODAS cells</span></div><small>Cells with nonzero SWE</small></article>
+        <article class="stat-card freshness-card"><span class="stat-label">DATA STATUS</span><div><span class="freshness-dot"></span><strong class="freshness-text">Up to date</strong></div><small>Sources can publish with a delay</small></article>
+      </section>
+      <footer class="page-footer"><span>SnowMap <i>&#183;</i> Utah snow and water data</span><span>SNODAS and SNOTEL processed observations</span></footer>
+    </main>
+  </div>
+  <script src="state-boundaries.js?v=20261205-4"></script>
+  <script src="snow-data.js?v=20261205-2"></script>
+  <script src="config/map-config.local.js"></script>
+  <script src="app.js?v=20261205-19"></script>
+</body>
+</html>
