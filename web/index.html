@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f4f7f5">
   <title>SnowMap | Utah snowpack</title>
   <link rel="icon" type="image/svg+xml" href="snowmap-icon.svg?v=20261207-6">
-  <link rel="stylesheet" href="styles.css?v=20261207-5">
+  <link rel="stylesheet" href="styles.css?v=20261207-8">
 </head>
 <body>
   <div class="app-shell">
@@ -36,7 +36,16 @@
         <aside class="sidebar">
           <div class="panel-heading"><div><p class="eyebrow">MAP CONTROLS</p><h2>Explore conditions</h2></div></div>
           <label class="field-label" for="date-select">Observation date</label>
-          <div class="select-wrap"><select id="date-select" aria-label="Observation date"><option value="2026-10-31">October 31, 2026</option></select><span class="select-chevron">&#8996;</span></div>
+          <div class="date-picker">
+            <button id="date-select" class="date-trigger" type="button" aria-label="Choose observation date" aria-haspopup="dialog" aria-expanded="false" aria-controls="date-calendar">
+              <span id="selected-date-label">Choose a date</span><svg class="date-trigger-icon" aria-hidden="true" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 2.5v3M14 2.5v3M3 8h14" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
+            </button>
+            <div id="date-calendar" class="calendar-popover" role="dialog" aria-label="Choose observation date" hidden>
+              <div class="calendar-heading"><strong id="calendar-month"></strong><div class="calendar-nav"><button id="calendar-previous" type="button" aria-label="Previous month">&#8249;</button><button id="calendar-next" type="button" aria-label="Next month">&#8250;</button></div></div>
+              <div class="calendar-weekdays" aria-hidden="true"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
+              <div id="calendar-days" class="calendar-days"></div>
+            </div>
+          </div>
 
           <div class="field-label metric-label">Show measurement</div>
           <div class="segmented" role="group" aria-label="Measurement">
@@ -84,7 +93,7 @@
             <div id="google-map" role="img" aria-label="Interactive map of Utah with snowpack grid and SNOTEL stations"></div>
             <div class="map-tooltip" id="map-tooltip" role="status"></div>
             <div class="zoom-controls"><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="zoom-out" type="button" aria-label="Zoom out">&#8722;</button></div>
-            <div class="map-attribution">SNODAS grid <span>&#183;</span> 2026-10-31 processed data</div>
+          <div class="map-attribution">SNODAS grid <span>&#183;</span> BigQuery observations</div>
           </div>
           <div class="map-footer"><div class="map-summary"><span class="summary-pulse"></span><span id="summary-copy">Snowpack is deepest in the central and northern high country.</span></div><button type="button" class="share-button" id="share-button">&#8599; <span>Share view</span></button></div>
         </section>
@@ -100,8 +109,7 @@
     </main>
   </div>
   <script src="state-boundaries.js?v=20261205-4"></script>
-  <script src="snow-data.js?v=20261205-2"></script>
   <script src="config/map-config.local.js"></script>
-  <script src="app.js?v=20261207-8"></script>
+  <script src="app.js?v=20261207-10"></script>
 </body>
 </html>

@@ -56,6 +56,18 @@ python scripts/load_bigquery.py snodas data/processed/snodas_utah_20261031.csv -
 
 The destination dataset must already exist. The SNOTEL loader expects the long-form AWDB CSV from `fetch_awdb_snotel.py`; its exact source headers are validated before loading. The SNODAS loader expects the extractor's eight-column CSV and creates or updates `snodas_cell` and the observation table. For rerunnable SNODAS uploads, use the backfill or daily updater; a direct loader invocation appends the CSV rows as provided.
 
+## Local website
+
+The local website reads observations through a small read-only API in `scripts/serve_local.py`. It serves the `web/` files and exposes `/api/dates` and `/api/data?date=YYYY-MM-DD`; the browser never receives BigQuery credentials. The API uses Application Default Credentials and queries `snodas_data_sandbox`, `snodas_cell`, `snotel_daily`, and `snotel_station` in the configured dataset. It keeps only the newest available date's combined response in memory. The first request for that newest date queries BigQuery; later requests reuse the cached payload. Loading an older date does not replace the newest-date cache. Restarting the local server clears the cache.
+
+After installing the requirements and authenticating once with `gcloud auth application-default login`, run this from the project root:
+
+```bash
+python scripts/serve_local.py --project snowmap-515822 --dataset snowmap
+```
+
+Then open `http://127.0.0.1:8000/`. The server binds to localhost by default. Set `SNOWMAP_GCP_PROJECT` and `SNOWMAP_BIGQUERY_DATASET` to avoid passing those options each time. The account used by ADC needs BigQuery job creation permission on the project and read access to the four tables. The frontend still needs its separate Google Maps browser key configured in `web/config/map-config.local.js`.
+
 ### SNODAS date-range backfill
 
 `scripts/backfill_snodas.py` downloads daily unmasked archives from the NSIDC HTTPS archive, extracts Utah cells, and appends only observation dates not already in `snodas_data_sandbox`. The table is partitioned by ingestion time. It checks dates across the requested range, so missing dates between loaded dates are filled too. The destination dataset must already exist. The project and dataset default to `snowmap-515822` and `snowmap`; override them when needed. The default boundary file is `data/raw/cb_2025_us_state_500k.zip`.

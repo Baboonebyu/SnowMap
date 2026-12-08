@@ -1,5 +1,9 @@
 let observationDate = '2026-10-31';
 const dateSelect = document.querySelector('#date-select');
+const calendarPopover = document.querySelector('#date-calendar');
+const calendarDays = document.querySelector('#calendar-days');
+let availableDates = [];
+let calendarMonth = null;
 const refreshButton = document.querySelector('#refresh-data');
 const tooltip = document.querySelector('#map-tooltip');
 const mapCanvas = document.querySelector('#map-canvas');
@@ -118,43 +122,32 @@ function initializeGoogleMap() {
       const projection = snowOverlay.getProjection();
       if (!projection) return;
       const clicked = projection.fromLatLngToContainerPixel(event.latLng);
-      const station = stations.find(item => {
+      const station = stationToggle.checked && stations.find(item => {
         const point = projection.fromLatLngToContainerPixel({ lat: item.lat, lng: item.lon });
         return Math.hypot(point.x - clicked.x, point.y - clicked.y) < 10;
       });
-      if (!station) return hideTooltip();
+      if (!station) {
+        if (!snowToggle.checked) return hideTooltip();
+        const lat = event.latLng.lat(), lng = event.latLng.lng();
+        const cell = cells.find(item =>
+          Math.abs(item.lon - lng) <= gridCellLon / 2 && Math.abs(item.lat - lat) <= gridCellLat / 2
+        );
+        if (!cell) return hideTooltip();
+        const displayedValue = unit === 'in' ? cell[metric] / 25.4 : cell[metric];
+        const metricName = metric === 'swe' ? 'SWE' : 'Snow depth';
+        const box = mapElement.getBoundingClientRect();
+        showTooltip({ clientX: box.left + clicked.x, clientY: box.top + clicked.y },
+          `SNODAS ${cell.lon.toFixed(3)} lon, ${cell.lat.toFixed(3)} lat`,
+          `${metricName}: ${Number(displayedValue.toFixed(1)).toLocaleString()} ${unit}`);
+        return;
+      }
       const box = mapElement.getBoundingClientRect();
       const stationValue = unit === 'mm' ? station.swe * 25.4 : station.swe;
       const formattedValue = stationValue.toFixed(1);
       showTooltip({ clientX: box.left + clicked.x, clientY: box.top + clicked.y }, station.name, `${formattedValue} ${unit} SWE · SNOTEL observation`);
     });
-    googleMap.addListener('mousemove', event => {
-      if (!snowToggle.checked || !event.latLng) return hideTooltip();
-      const lat = event.latLng.lat(), lng = event.latLng.lng();
-      const cell = cells.find(item =>
-        Math.abs(item.lon - lng) <= gridCellLon / 2 && Math.abs(item.lat - lat) <= gridCellLat / 2
-      );
-      if (!cell) return hideTooltip();
-      const projection = snowOverlay.getProjection();
-      if (!projection) return hideTooltip();
-      const point = projection.fromLatLngToContainerPixel(event.latLng);
-      const stationNearby = stationToggle.checked && stations.some(station => {
-        const stationPoint = projection.fromLatLngToContainerPixel({ lat: station.lat, lng: station.lon });
-        return Math.hypot(stationPoint.x - point.x, stationPoint.y - point.y) < 10;
-      });
-      if (stationNearby) return hideTooltip();
-      const rawValue = cell[metric];
-      const displayedValue = unit === 'in' ? rawValue / 25.4 : rawValue;
-      const box = mapElement.getBoundingClientRect();
-      const metricName = metric === 'swe' ? 'SWE' : 'Snow depth';
-      showTooltip(
-        { clientX: box.left + point.x, clientY: box.top + point.y },
-        `SNODAS ${cell.lon.toFixed(3)}° lon, ${cell.lat.toFixed(3)}° lat`,
-        `${metricName}: ${Number(displayedValue.toFixed(1)).toLocaleString()} ${unit}`
-      );
-    });
     googleMap.addListener('idle', hideTooltip);
-    document.querySelector('#summary-copy').textContent = 'Drag to pan; use the map controls to zoom.';
+    document.querySelector('#summary-copy').textContent = 'Click a snow cell or station for details; drag to pan.';
   };
   const script = document.createElement('script');
   script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&callback=initSnowMap&v=weekly`;
@@ -294,26 +287,126 @@ function updateView() {
   renderCells();
 }
 
-function loadData() {
-  const data = window.snowMapData;
-  if (!data) throw new Error('Processed snow data could not be loaded.');
-  observationDate = sharedParams.get('date') === data.date ? sharedParams.get('date') : data.date;
-  dateSelect.replaceChildren(new Option(humanDate(data.date), data.date));
-  dateSelect.value = observationDate;
-  if (sharedParams.has('stations')) stationToggle.checked = sharedParams.get('stations') === '1';
-  if (sharedParams.has('snow')) snowToggle.checked = sharedParams.get('snow') === '1';
-  paletteSelect.value = colorScheme;
+async function fetchData(date) {
+  document.querySelector('#summary-copy').textContent = `Loading snow observations for ${humanDate(date)}…`;
+  const response = await fetch(`/api/data?date=${encodeURIComponent(date)}`);
+  const data = await response.json();
+  if (!response.ok) throw new Error(data.error || 'Could not load observations from BigQuery.');
+  observationDate = data.date;
+  document.querySelector('#selected-date-label').textContent = humanDate(observationDate);
   cells = data.cells.map(([lon, lat, swe, depth]) => ({ lon, lat, swe, depth }));
   stations = data.stations.map(([name, lon, lat, swe]) => ({ lon, lat, name, swe }));
   document.querySelector('#station-count').textContent = stations.length;
   updateView(); renderStations();
 }
 
-try { loadData(); initializeGoogleMap(); } catch (error) {
-  document.querySelector('#summary-copy').textContent = `${error.message} Start the server from the project root and open /web/.`;
+async function loadData() {
+  const response = await fetch('/api/dates');
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.error || 'Could not load available dates from BigQuery.');
+  const dates = result.dates;
+  if (!dates.length) throw new Error('BigQuery has no SNODAS observation dates yet.');
+  availableDates = dates;
+  observationDate = dates.includes(sharedParams.get('date'))
+    ? sharedParams.get('date') : dates[0];
+  document.querySelector('#selected-date-label').textContent = humanDate(observationDate);
+  calendarMonth = new Date(`${observationDate}T12:00:00`);
+  renderCalendar();
+  if (sharedParams.has('stations')) stationToggle.checked = sharedParams.get('stations') === '1';
+  if (sharedParams.has('snow')) snowToggle.checked = sharedParams.get('snow') === '1';
+  paletteSelect.value = colorScheme;
+  await fetchData(observationDate);
 }
 
-dateSelect.addEventListener('change', updateView);
+function renderCalendar() {
+  if (!calendarMonth || !availableDates.length) return;
+  const year = calendarMonth.getFullYear();
+  const month = calendarMonth.getMonth();
+  const monthKey = `${year}-${String(month + 1).padStart(2, '0')}`;
+  const firstWeekday = new Date(year, month, 1).getDay();
+  const daysInMonth = new Date(year, month + 1, 0).getDate();
+  const localToday = new Date();
+  const todayKey = `${localToday.getFullYear()}-${String(localToday.getMonth() + 1).padStart(2, '0')}-${String(localToday.getDate()).padStart(2, '0')}`;
+  const monthDates = availableDates.filter(day => day.startsWith(monthKey));
+  document.querySelector('#calendar-month').textContent = calendarMonth.toLocaleDateString('en-US', {
+    month: 'long', year: 'numeric'
+  });
+  const previousMonth = new Date(year, month - 1, 1);
+  const nextMonth = new Date(year, month + 1, 1);
+  const firstMonth = new Date(`${availableDates[availableDates.length - 1]}T12:00:00`);
+  const latestMonth = new Date(`${availableDates[0]}T12:00:00`);
+  document.querySelector('#calendar-previous').disabled = previousMonth < new Date(firstMonth.getFullYear(), firstMonth.getMonth(), 1);
+  document.querySelector('#calendar-next').disabled = nextMonth > new Date(latestMonth.getFullYear(), latestMonth.getMonth(), 1);
+  calendarDays.replaceChildren();
+  for (let blank = 0; blank < firstWeekday; blank++) {
+    const spacer = document.createElement('span');
+    spacer.className = 'calendar-spacer';
+    spacer.setAttribute('aria-hidden', 'true');
+    calendarDays.append(spacer);
+  }
+  for (let dayNumber = 1; dayNumber <= daysInMonth; dayNumber++) {
+    const day = `${monthKey}-${String(dayNumber).padStart(2, '0')}`;
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'calendar-day';
+    button.textContent = String(dayNumber);
+    button.disabled = !monthDates.includes(day);
+    button.setAttribute('aria-label', humanDate(day));
+    button.setAttribute('aria-pressed', String(day === observationDate));
+    if (day === observationDate) button.classList.add('selected');
+    if (day === todayKey) {
+      button.classList.add('today');
+      button.setAttribute('aria-current', 'date');
+    }
+    if (button.disabled) button.classList.add('unavailable');
+    button.addEventListener('click', () => {
+      dateSelect.setAttribute('aria-expanded', 'false');
+      calendarPopover.hidden = true;
+      fetchData(day).catch(error => {
+        document.querySelector('#summary-copy').textContent = error.message;
+      });
+    });
+    calendarDays.append(button);
+  }
+  const trailingCells = 42 - firstWeekday - daysInMonth;
+  for (let blank = 0; blank < trailingCells; blank++) {
+    const spacer = document.createElement('span');
+    spacer.className = 'calendar-spacer';
+    spacer.setAttribute('aria-hidden', 'true');
+    calendarDays.append(spacer);
+  }
+}
+
+loadData().then(initializeGoogleMap).catch(error => {
+  document.querySelector('#summary-copy').textContent = `${error.message} Start the site with python scripts/serve_local.py.`;
+});
+
+dateSelect.addEventListener('click', () => {
+  calendarPopover.hidden = !calendarPopover.hidden;
+  dateSelect.setAttribute('aria-expanded', String(!calendarPopover.hidden));
+  if (!calendarPopover.hidden) renderCalendar();
+});
+document.querySelector('#calendar-previous').addEventListener('click', () => {
+  calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1);
+  renderCalendar();
+});
+document.querySelector('#calendar-next').addEventListener('click', () => {
+  calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1);
+  renderCalendar();
+});
+document.addEventListener('click', event => {
+  if (!event.target.closest('.date-picker')) {
+    calendarPopover.hidden = true;
+    dateSelect.setAttribute('aria-expanded', 'false');
+  }
+});
+document.addEventListener('keydown', event => {
+  if (event.key === 'Escape' && !calendarPopover.hidden) {
+    calendarPopover.hidden = true;
+    dateSelect.setAttribute('aria-expanded', 'false');
+    dateSelect.focus();
+  }
+});
 refreshButton.addEventListener('click', () => window.location.reload());
 document.querySelectorAll('.segment').forEach(button => button.addEventListener('click', () => {
   if (button.dataset.unit) return;
@@ -358,7 +451,7 @@ document.querySelector('#share-button').addEventListener('click', async event =>
   shareUrl.searchParams.set('stations', stationToggle.checked ? '1' : '0');
   shareUrl.searchParams.set('snow', snowToggle.checked ? '1' : '0');
   shareUrl.searchParams.set('palette', colorScheme);
-  shareUrl.searchParams.set('date', dateSelect.value || observationDate);
+  shareUrl.searchParams.set('date', observationDate);
   try { await navigator.clipboard.writeText(shareUrl.toString()); button.innerHTML = '✓ <span>Link copied</span>'; }
   catch { button.innerHTML = '↗ <span>Local view</span>'; }
   setTimeout(() => { button.innerHTML = '↗ <span>Share view</span>'; }, 1800);
