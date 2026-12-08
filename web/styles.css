@@ -125,6 +125,8 @@ body{background:#edf3f7;color:#1c3446}
 .calendar-month-options button:hover:not(:disabled){background:#f1f3f4}
 .calendar-month-options button.selected{background:#1a73e8;color:#fff}
 .calendar-month-options button:disabled{color:#c4c7c5;cursor:default}
+.freshness-dot.is-stale{background:#d99a35;box-shadow:0 0 0 3px #faf1df}
+.freshness-dot.is-unavailable{background:#9aa49d;box-shadow:0 0 0 3px #edf0ee}
 @media(min-width:761px){.dashboard{grid-template-columns:260px minmax(0,1fr)}.sidebar{max-height:none;overflow:visible;overscroll-behavior:auto}}
 @media(min-width:1200px){.dashboard{grid-template-columns:275px minmax(0,1fr)}}
 @media(min-width:761px){.intro{padding-top:20px;padding-bottom:12px}.map-canvas{height:300px}.stats-row{margin-top:8px}.stat-card{min-height:74px;padding-top:9px;padding-bottom:9px}.page-footer{margin-top:9px;padding-bottom:8px}}

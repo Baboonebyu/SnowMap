@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f4f7f5">
   <title>SnowMap | Utah snowpack</title>
   <link rel="icon" type="image/svg+xml" href="snowmap-icon.svg?v=20261207-6">
-  <link rel="stylesheet" href="styles.css?v=20261207-11">
+  <link rel="stylesheet" href="styles.css?v=20261207-12">
 </head>
 <body>
   <div class="app-shell">
@@ -94,7 +94,6 @@
             <div id="google-map" role="img" aria-label="Interactive map of Utah with snowpack grid and SNOTEL stations"></div>
             <div class="map-tooltip" id="map-tooltip" role="status"></div>
             <div class="zoom-controls"><button id="zoom-in" type="button" aria-label="Zoom in">+</button><button id="zoom-out" type="button" aria-label="Zoom out">&#8722;</button></div>
-          <div class="map-attribution">SNODAS grid <span>&#183;</span> BigQuery observations</div>
           </div>
           <div class="map-footer"><div class="map-summary"><span class="summary-pulse"></span><span id="summary-copy">Snowpack is deepest in the central and northern high country.</span></div><button type="button" class="share-button" id="share-button">&#8599; <span>Share view</span></button></div>
         </section>
@@ -104,13 +103,13 @@
         <article class="stat-card median-card"><span class="stat-label">UTAH MEDIAN <button type="button" class="stat-info" id="median-info" aria-label="About the Utah median" aria-expanded="false" aria-controls="median-info-copy">i</button></span><div><strong id="median-value">&#8212;</strong><span id="median-unit">mm</span></div><small>Across mapped cells</small><p id="median-info-copy" class="stat-info-copy" hidden>Median snow water equivalent or snow depth across the mapped SNODAS grid cells for the selected measurement.</p></article>
         <article class="stat-card"><span class="stat-label">SNOTEL STATIONS</span><div><strong id="station-count">&#8212;</strong><span>in processed file</span></div><small>Utah observations for this date</small></article>
         <article class="stat-card trend-card"><span class="stat-label">SNOW COVERED CELLS</span><div><strong id="snow-cell-count">&#8212;</strong><span>SNODAS cells</span></div><small id="snow-cell-description">Cells with nonzero snow depth</small></article>
-        <article class="stat-card freshness-card"><span class="stat-label">DATA STATUS</span><div><span class="freshness-dot"></span><strong class="freshness-text">Up to date</strong></div><small>Sources can publish with a delay</small></article>
+        <article class="stat-card freshness-card"><span class="stat-label">DATA STATUS</span><div><span class="freshness-dot"></span><strong class="freshness-text" id="freshness-label">Checking…</strong></div><small id="freshness-detail">Checking latest SNODAS and SNOTEL observations</small></article>
       </section>
       <footer class="page-footer"><span>SnowMap <i>&#183;</i> Utah snow and water data</span><span>SNODAS and SNOTEL processed observations</span></footer>
     </main>
   </div>
   <script src="state-boundaries.js?v=20261205-4"></script>
   <script src="config/map-config.local.js"></script>
-  <script src="app.js?v=20261207-13"></script>
+  <script src="app.js?v=20261207-14"></script>
 </body>
 </html>

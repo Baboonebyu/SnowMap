@@ -12,4 +12,4 @@
 |12/3/26|1 hour 20 min|Tested the daily script and set up billing. Tired using AI to set up using CLI|
 |12/5/26|4.5 hour|Worked on the website got somewhat good local version|
 12/7/26|1 hour|fixed up the website and made it better|
-
+12/7/26|2 hour|Connected the data to the local site and started using raster overlay to reduce lag|

@@ -108,6 +108,8 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         params = parse_qs(parsed.query)
         if parsed.path == "/api/dates":
             self.handle_dates()
+        elif parsed.path == "/api/status":
+            self.handle_status()
         elif parsed.path == "/api/data":
             self.handle_data(params)
         elif parsed.path == "/api/raster":
@@ -128,6 +130,17 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         with _cache_lock:
             _latest_available_date = dates[0] if dates else None
         self.send_json({"dates": dates})
+
+    def handle_status(self) -> None:
+        query = f"""
+            SELECT
+              (SELECT CAST(MAX(date) AS STRING)
+               FROM `{self.table_prefix}.snodas_data_sandbox`) AS snodas_date,
+              (SELECT CAST(MAX(observation_date) AS STRING)
+               FROM `{self.table_prefix}.snotel_daily`) AS snotel_date
+        """
+        row = next(iter(self.client.query(query).result()))
+        self.send_json({"snodasDate": row.snodas_date, "snotelDate": row.snotel_date})
 
     def parse_date(self, params: dict[str, list[str]]) -> date | None:
         try:

@@ -309,6 +309,7 @@ async function fetchData(date) {
 }
 
 async function loadData() {
+  loadStatus();
   const response = await fetch('/api/dates');
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || 'Could not load available dates from BigQuery.');
@@ -326,6 +327,31 @@ async function loadData() {
   if (sharedParams.has('snow')) snowToggle.checked = sharedParams.get('snow') === '1';
   paletteSelect.value = colorScheme;
   await fetchData(observationDate);
+}
+
+async function loadStatus() {
+  const label = document.querySelector('#freshness-label');
+  const detail = document.querySelector('#freshness-detail');
+  const dot = document.querySelector('.freshness-dot');
+  try {
+    const response = await fetch('/api/status');
+    const status = await response.json();
+    if (!response.ok) throw new Error(status.error || 'Could not check source dates.');
+    const dates = [status.snodasDate, status.snotelDate];
+    const today = new Date();
+    today.setUTCHours(0, 0, 0, 0);
+    const recent = value => value && (today - new Date(`${value}T00:00:00Z`)) <= 3 * 86400000;
+    const anyDate = dates.some(Boolean);
+    const allRecent = dates.every(recent);
+    label.textContent = !anyDate ? 'Unavailable' : allRecent ? 'Up to date' : 'Updates delayed';
+    detail.textContent = `SNODAS ${status.snodasDate ? humanDate(status.snodasDate) : 'no data'} · SNOTEL ${status.snotelDate ? humanDate(status.snotelDate) : 'no data'}`;
+    dot.classList.toggle('is-stale', anyDate && !allRecent);
+    dot.classList.toggle('is-unavailable', !anyDate);
+  } catch (error) {
+    label.textContent = 'Status unavailable';
+    detail.textContent = 'Could not check latest source dates';
+    dot.classList.add('is-unavailable');
+  }
 }
 
 function renderCalendar() {
