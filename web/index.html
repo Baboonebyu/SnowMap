@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f4f7f5">
   <title>SnowMap | Utah snowpack</title>
   <link rel="icon" type="image/svg+xml" href="snowmap-icon.svg?v=20261207-6">
-  <link rel="stylesheet" href="styles.css?v=20261207-8">
+  <link rel="stylesheet" href="styles.css?v=20261207-11">
 </head>
 <body>
   <div class="app-shell">
@@ -29,7 +29,7 @@
           <h1>See what's happening<br class="mobile-break"> in the snow.</h1>
           <p class="intro-copy">Daily snow water equivalent and snow depth across Utah, alongside on-the-ground SNOTEL observations.</p>
         </div>
-          <div class="updated-card"><button type="button" class="updated-icon refresh-button" id="refresh-data" aria-label="Refresh snow data" title="Refresh snow data">&#8635;</button><span><small>DATA THROUGH</small><strong id="updated-date">October 31, 2026</strong></span></div>
+          <div class="updated-card"><button type="button" class="updated-icon refresh-button" id="refresh-data" aria-label="Refresh snow data" title="Refresh snow data">&#8635;</button><span><small>DATA THROUGH</small><strong id="updated-date">Loading…</strong></span></div>
       </section>
 
       <section class="dashboard" id="map">
@@ -41,7 +41,8 @@
               <span id="selected-date-label">Choose a date</span><svg class="date-trigger-icon" aria-hidden="true" viewBox="0 0 20 20"><rect x="2.5" y="4" width="15" height="13" rx="2" fill="none" stroke="currentColor" stroke-width="1.5"/><path d="M6 2.5v3M14 2.5v3M3 8h14" fill="none" stroke="currentColor" stroke-width="1.5"/></svg>
             </button>
             <div id="date-calendar" class="calendar-popover" role="dialog" aria-label="Choose observation date" hidden>
-              <div class="calendar-heading"><strong id="calendar-month"></strong><div class="calendar-nav"><button id="calendar-previous" type="button" aria-label="Previous month">&#8249;</button><button id="calendar-next" type="button" aria-label="Next month">&#8250;</button></div></div>
+              <div class="calendar-heading"><button id="calendar-month" class="calendar-month-button" type="button" aria-label="Choose year and month" aria-expanded="false"></button><div class="calendar-nav"><button id="calendar-previous" type="button" aria-label="Previous month">&#8249;</button><button id="calendar-next" type="button" aria-label="Next month">&#8250;</button></div></div>
+              <div id="calendar-month-picker" class="calendar-month-picker" hidden><label for="calendar-year">Year</label><select id="calendar-year"></select><div id="calendar-month-options" class="calendar-month-options"></div></div>
               <div class="calendar-weekdays" aria-hidden="true"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
               <div id="calendar-days" class="calendar-days"></div>
             </div>
@@ -88,7 +89,7 @@
         </aside>
 
         <section class="map-panel" aria-label="Utah snowpack map">
-          <div class="map-toolbar"><div><span class="map-kicker">SNOWPACK OVERVIEW</span><h2>Utah <span>&#183;</span> <span id="map-date">October 31, 2026</span></h2></div><div class="map-actions"><button type="button" id="reset-map" class="map-action" aria-label="Reset map view" title="Reset map view">&#8982;</button><button type="button" class="map-action" aria-label="Map layers" title="Map layers">&#9707;</button></div></div>
+          <div class="map-toolbar"><div><span class="map-kicker">SNOWPACK OVERVIEW</span><h2>Utah <span>&#183;</span> <span id="map-date">Loading…</span></h2></div><div class="map-actions"><button type="button" id="reset-map" class="map-action" aria-label="Reset map view" title="Reset map view">&#8982;</button><button type="button" class="map-action" aria-label="Map layers" title="Map layers">&#9707;</button></div></div>
           <div class="map-canvas" id="map-canvas">
             <div id="google-map" role="img" aria-label="Interactive map of Utah with snowpack grid and SNOTEL stations"></div>
             <div class="map-tooltip" id="map-tooltip" role="status"></div>
@@ -110,6 +111,6 @@
   </div>
   <script src="state-boundaries.js?v=20261205-4"></script>
   <script src="config/map-config.local.js"></script>
-  <script src="app.js?v=20261207-10"></script>
+  <script src="app.js?v=20261207-13"></script>
 </body>
 </html>
