@@ -10,6 +10,6 @@
 |11/30/26 | 1 hour 10 min | Got this years data uploaded and worked on the input script Now i have issues with my data and duplicate tables         |
 | 12/2/26|1 hour|Figure out how to fix my duplicate data, dropped a table that ai had duplicated|
 |12/3/26|1 hour 20 min|Tested the daily script and set up billing. Tired using AI to set up using CLI|
-|12/5/26|4.5 hour|Worked on the website got a good local version|
-
+|12/5/26|4.5 hour|Worked on the website got somewhat good local version|
+12/7/26|1 hour|fixed up the website and made it better|
 

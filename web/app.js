@@ -1,19 +1,36 @@
-const observationDate = '2026-10-31';
+let observationDate = '2026-10-31';
 const dateSelect = document.querySelector('#date-select');
+const refreshButton = document.querySelector('#refresh-data');
 const tooltip = document.querySelector('#map-tooltip');
 const mapCanvas = document.querySelector('#map-canvas');
 const mapElement = document.querySelector('#google-map');
 const stationToggle = document.querySelector('#station-toggle');
 const snowToggle = document.querySelector('#snow-toggle');
 const paletteSelect = document.querySelector('#color-palette-select');
+const gridCellLon = .52 / 58;
+const gridCellLat = .64 / 75;
+const sharedParams = new URLSearchParams(window.location.search);
+const sharedMetric = ['depth', 'swe'].includes(sharedParams.get('metric')) ? sharedParams.get('metric') : 'depth';
+const sharedUnit = ['in', 'mm'].includes(sharedParams.get('unit')) ? sharedParams.get('unit') : 'in';
+const sharedLat = Number(sharedParams.get('lat'));
+const sharedLng = Number(sharedParams.get('lng'));
+const sharedZoom = Number(sharedParams.get('zoom'));
+const sharedPalette = sharedParams.get('palette');
+const initialMapView = {
+  center: Number.isFinite(sharedLat) && Number.isFinite(sharedLng) && sharedParams.has('lat') && sharedParams.has('lng')
+    ? { lat: sharedLat, lng: sharedLng } : { lat: 39.5, lng: -111.5 },
+  zoom: Number.isFinite(sharedZoom) && sharedParams.has('zoom') ? Math.min(15, Math.max(4, sharedZoom)) : 6
+};
 const colorSchemes = {
   classic: ['#f4f9fd', '#e3f1f9', '#cee5f3', '#b4d7eb', '#95c5e2', '#73aed2', '#5497c0', '#3c7faa', '#2d6891', '#24527a', '#193e60'],
   arctic: ['#f4fcff', '#dcf5fb', '#bceaf3', '#92d7e8', '#65bfdc', '#3ca3cc', '#2887b5', '#246a99', '#22527d', '#1c3e62', '#132b49'],
   spectrum: ['#f7fbff', '#e0eff8', '#c4e0ef', '#9ccbe1', '#70b2cf', '#4d98b3', '#438b82', '#73a65b', '#b5b547', '#e2a83b', '#c9692f'],
   warm: ['#fffdf5', '#fff4c2', '#ffe38a', '#ffca61', '#ffab48', '#f8873c', '#e96736', '#ce4838', '#ad303d', '#84243e', '#581d3b']
 };
-let metric = 'depth';
-let colorScheme = 'classic';
+const metricRangesMm = { depth: 2400, swe: 950 };
+let metric = sharedMetric;
+let unit = sharedUnit;
+let colorScheme = Object.hasOwn(colorSchemes, sharedPalette) ? sharedPalette : 'classic';
 let cells = [];
 let stations = [];
 let googleMap = null;
@@ -64,7 +81,7 @@ function initializeGoogleMap() {
   if (!apiKey) throw new Error('Add your Google Maps Demo Key to web/config/map-config.local.js.');
   window.initSnowMap = () => {
     googleMap = new google.maps.Map(document.querySelector('#google-map'), {
-      center: { lat: 39.5, lng: -111.5 }, zoom: 6,
+      center: initialMapView.center, zoom: initialMapView.zoom,
       mapTypeControl: true, streetViewControl: false, fullscreenControl: true,
       zoomControl: false, clickableIcons: false, gestureHandling: 'greedy',
       restriction: {
@@ -107,7 +124,34 @@ function initializeGoogleMap() {
       });
       if (!station) return hideTooltip();
       const box = mapElement.getBoundingClientRect();
-      showTooltip({ clientX: box.left + clicked.x, clientY: box.top + clicked.y }, station.name, `${station.swe} in SWE · SNOTEL observation`);
+      const stationValue = unit === 'mm' ? station.swe * 25.4 : station.swe;
+      const formattedValue = stationValue.toFixed(1);
+      showTooltip({ clientX: box.left + clicked.x, clientY: box.top + clicked.y }, station.name, `${formattedValue} ${unit} SWE · SNOTEL observation`);
+    });
+    googleMap.addListener('mousemove', event => {
+      if (!snowToggle.checked || !event.latLng) return hideTooltip();
+      const lat = event.latLng.lat(), lng = event.latLng.lng();
+      const cell = cells.find(item =>
+        Math.abs(item.lon - lng) <= gridCellLon / 2 && Math.abs(item.lat - lat) <= gridCellLat / 2
+      );
+      if (!cell) return hideTooltip();
+      const projection = snowOverlay.getProjection();
+      if (!projection) return hideTooltip();
+      const point = projection.fromLatLngToContainerPixel(event.latLng);
+      const stationNearby = stationToggle.checked && stations.some(station => {
+        const stationPoint = projection.fromLatLngToContainerPixel({ lat: station.lat, lng: station.lon });
+        return Math.hypot(stationPoint.x - point.x, stationPoint.y - point.y) < 10;
+      });
+      if (stationNearby) return hideTooltip();
+      const rawValue = cell[metric];
+      const displayedValue = unit === 'in' ? rawValue / 25.4 : rawValue;
+      const box = mapElement.getBoundingClientRect();
+      const metricName = metric === 'swe' ? 'SWE' : 'Snow depth';
+      showTooltip(
+        { clientX: box.left + point.x, clientY: box.top + point.y },
+        `SNODAS ${cell.lon.toFixed(3)}° lon, ${cell.lat.toFixed(3)}° lat`,
+        `${metricName}: ${Number(displayedValue.toFixed(1)).toLocaleString()} ${unit}`
+      );
     });
     googleMap.addListener('idle', hideTooltip);
     document.querySelector('#summary-copy').textContent = 'Drag to pan; use the map controls to zoom.';
@@ -153,17 +197,17 @@ function drawSnowOverlay(overlay) {
   });
   if (utah) context.clip('evenodd');
 
-  const cellLon = .52 / 58, cellLat = .64 / 75;
   const bands = new Map();
   cells.forEach(cell => {
     if (!snowToggle.checked) return;
-    if (cell[metric] <= 0) return;
+    const valueMm = cell[metric];
+    if (valueMm <= 0) return;
     if (visibleSouthWest && visibleNorthEast &&
-        (cell.lon < visibleSouthWest.lng() - cellLon || cell.lon > visibleNorthEast.lng() + cellLon ||
-         cell.lat < visibleSouthWest.lat() - cellLat || cell.lat > visibleNorthEast.lat() + cellLat)) return;
-    const northwest = pixel(cell.lon - cellLon / 2, cell.lat + cellLat / 2);
-    const southeast = pixel(cell.lon + cellLon / 2, cell.lat - cellLat / 2);
-    const fill = colorFor(cell[metric]);
+        (cell.lon < visibleSouthWest.lng() - gridCellLon || cell.lon > visibleNorthEast.lng() + gridCellLon ||
+         cell.lat < visibleSouthWest.lat() - gridCellLat || cell.lat > visibleNorthEast.lat() + gridCellLat)) return;
+    const northwest = pixel(cell.lon - gridCellLon / 2, cell.lat + gridCellLat / 2);
+    const southeast = pixel(cell.lon + gridCellLon / 2, cell.lat - gridCellLat / 2);
+    const fill = colorFor(valueMm);
     if (!bands.has(fill)) bands.set(fill, new Path2D());
     bands.get(fill).rect(northwest.x, northwest.y, southeast.x - northwest.x + 1, southeast.y - northwest.y + 1);
   });
@@ -183,7 +227,8 @@ function drawSnowOverlay(overlay) {
 
 function colorFor(value) {
   const colors = colorSchemes[colorScheme];
-  const limits = [1, 5, 10, 20, 30, 50, 75, 100, 150, 200];
+  const max = metricRangesMm[metric];
+  const limits = Array.from({ length: colors.length - 1 }, (_, index) => max * (index + 1) / (colors.length - 1));
   return colors[limits.filter(limit => value > limit).length];
 }
 
@@ -213,11 +258,38 @@ function updateView() {
   document.querySelector('#map-date').textContent = date;
   document.querySelector('#updated-date').textContent = date;
   const isSwe = metric === 'swe';
+  document.querySelectorAll('[data-metric]').forEach(button => {
+    const selected = button.dataset.metric === metric;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
+  document.querySelectorAll('[data-unit]').forEach(button => {
+    const selected = button.dataset.unit === unit;
+    button.classList.toggle('selected', selected);
+    button.setAttribute('aria-pressed', String(selected));
+  });
   document.querySelector('#legend-name').textContent = isSwe ? 'Snow water equivalent' : 'Snow depth';
-  document.querySelector('#legend-unit').textContent = 'mm';
+  document.querySelector('#legend-unit').textContent = unit;
+  const range = metricRangesMm[metric];
+  const ticks = [range / 4, range / 2, range];
+  document.querySelectorAll('.legend-ticks [data-tick-mm]').forEach(tick => {
+    const index = Number(tick.dataset.tickIndex);
+    const value = ticks[index];
+    const displayed = unit === 'in' ? value / 25.4 : value;
+    tick.dataset.tickMm = value;
+    tick.textContent = `${Number(displayed.toFixed(1))}${index === 2 ? '+' : ''}`;
+  });
   document.querySelector('#summary-copy').textContent = `${cells.length.toLocaleString()} Utah SNODAS grid cells; sampled snow-covered cells shown.`;
-  document.querySelector('#median-value').textContent = '0';
-  document.querySelector('#median-unit').textContent = 'mm';
+  document.querySelector('#snow-cell-count').textContent = cells.filter(cell => cell[metric] > 0).length.toLocaleString();
+  document.querySelector('#snow-cell-description').textContent = `Cells with nonzero ${isSwe ? 'SWE' : 'snow depth'}`;
+  const sortedValues = cells.map(cell => cell[metric]).sort((a, b) => a - b);
+  const middle = Math.floor(sortedValues.length / 2);
+  const medianMm = sortedValues.length % 2
+    ? sortedValues[middle]
+    : (sortedValues[middle - 1] + sortedValues[middle]) / 2;
+  const medianValue = unit === 'in' ? medianMm / 25.4 : medianMm;
+  document.querySelector('#median-value').textContent = Number(medianValue.toFixed(1)).toLocaleString();
+  document.querySelector('#median-unit').textContent = unit;
   updateLegendRamp();
   renderCells();
 }
@@ -225,12 +297,15 @@ function updateView() {
 function loadData() {
   const data = window.snowMapData;
   if (!data) throw new Error('Processed snow data could not be loaded.');
+  observationDate = sharedParams.get('date') === data.date ? sharedParams.get('date') : data.date;
   dateSelect.replaceChildren(new Option(humanDate(data.date), data.date));
   dateSelect.value = observationDate;
+  if (sharedParams.has('stations')) stationToggle.checked = sharedParams.get('stations') === '1';
+  if (sharedParams.has('snow')) snowToggle.checked = sharedParams.get('snow') === '1';
+  paletteSelect.value = colorScheme;
   cells = data.cells.map(([lon, lat, swe, depth]) => ({ lon, lat, swe, depth }));
-  stations = data.stations.map(([name, lon, lat, swe]) => ({ lon, lat, name, swe: swe.toFixed(1) }));
+  stations = data.stations.map(([name, lon, lat, swe]) => ({ lon, lat, name, swe }));
   document.querySelector('#station-count').textContent = stations.length;
-  document.querySelector('#snow-cell-count').textContent = data.snowCellCount.toLocaleString();
   updateView(); renderStations();
 }
 
@@ -239,9 +314,19 @@ try { loadData(); initializeGoogleMap(); } catch (error) {
 }
 
 dateSelect.addEventListener('change', updateView);
+refreshButton.addEventListener('click', () => window.location.reload());
 document.querySelectorAll('.segment').forEach(button => button.addEventListener('click', () => {
+  if (button.dataset.unit) return;
   metric = button.dataset.metric;
-  document.querySelectorAll('.segment').forEach(item => {
+  document.querySelectorAll('[data-metric]').forEach(item => {
+    const selected = item === button;
+    item.classList.toggle('selected', selected); item.setAttribute('aria-pressed', String(selected));
+  });
+  updateView();
+}));
+document.querySelectorAll('[data-unit]').forEach(button => button.addEventListener('click', () => {
+  unit = button.dataset.unit;
+  document.querySelectorAll('[data-unit]').forEach(item => {
     const selected = item === button;
     item.classList.toggle('selected', selected); item.setAttribute('aria-pressed', String(selected));
   });
@@ -261,7 +346,20 @@ document.querySelector('#reset-map').addEventListener('click', () => {
 });
 document.querySelector('#share-button').addEventListener('click', async event => {
   const button = event.currentTarget;
-  try { await navigator.clipboard.writeText(window.location.href); button.innerHTML = '✓ <span>Link copied</span>'; }
+  const shareUrl = new URL(window.location.href);
+  const center = googleMap?.getCenter();
+  if (center && googleMap) {
+    shareUrl.searchParams.set('lat', center.lat().toFixed(5));
+    shareUrl.searchParams.set('lng', center.lng().toFixed(5));
+    shareUrl.searchParams.set('zoom', String(googleMap.getZoom()));
+  }
+  shareUrl.searchParams.set('metric', metric);
+  shareUrl.searchParams.set('unit', unit);
+  shareUrl.searchParams.set('stations', stationToggle.checked ? '1' : '0');
+  shareUrl.searchParams.set('snow', snowToggle.checked ? '1' : '0');
+  shareUrl.searchParams.set('palette', colorScheme);
+  shareUrl.searchParams.set('date', dateSelect.value || observationDate);
+  try { await navigator.clipboard.writeText(shareUrl.toString()); button.innerHTML = '✓ <span>Link copied</span>'; }
   catch { button.innerHTML = '↗ <span>Local view</span>'; }
   setTimeout(() => { button.innerHTML = '↗ <span>Share view</span>'; }, 1800);
 });

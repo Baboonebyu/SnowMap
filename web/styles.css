@@ -7,6 +7,8 @@
 /* Blue palette for the snowpack map and interface accents. */
 :root{--green:#2d6f9f;--green-dark:#193d59}
 .brand-light{color:#6f93ad}
+.brand-mark{display:block;width:30px;height:26px;flex:none;transform:none}
+.refresh-button{border:0;padding:0;cursor:pointer;font:inherit;transition:background .15s,transform .15s}.refresh-button:hover{background:#dcecf6;transform:rotate(25deg)}.refresh-button:focus-visible{outline:2px solid #3476a2;outline-offset:2px}
 .brand-mark span{background:#2d6f9f}
 .brand-mark span:nth-child(2){background:#6199bf}
 .brand-mark span:nth-child(3){background:#a9cbe0}
@@ -104,3 +106,6 @@ body{background:#edf3f7;color:#1c3446}
 .zoom-controls{top:auto;bottom:14px}
 .zoom-controls{left:13px;right:auto;top:50%;bottom:auto;transform:translateY(-50%)}
 .zoom-controls{left:auto;right:13px;top:58px;bottom:auto;transform:none}
+.map-footer{height:32px;min-height:32px;max-height:32px;flex:0 0 32px;padding-top:0;padding-bottom:0;overflow:hidden}
+@media(min-width:761px){.sidebar{max-height:650px;overflow-y:auto;overscroll-behavior:contain}}
+.map-canvas{flex:1 1 auto}
