@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from datetime import date, timedelta
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -33,6 +34,8 @@ def main() -> None:
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--keep-archives", action="store_true")
     parser.add_argument("--keep-csv", action="store_true")
+    parser.add_argument("--raster-bucket", default=os.getenv("SNODAS_RASTER_BUCKET"),
+                        help="Upload generated .snvr files to this Cloud Storage bucket")
     args = parser.parse_args()
 
     if args.lookback_days < 0:
@@ -63,6 +66,8 @@ def main() -> None:
         command.append("--keep-archives")
     if args.keep_csv:
         command.append("--keep-csv")
+    if args.raster_bucket:
+        command.extend(["--raster-bucket", args.raster_bucket])
 
     result = subprocess.run(command, cwd=ROOT, check=False)
     if result.returncode:

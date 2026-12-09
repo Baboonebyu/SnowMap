@@ -7,13 +7,18 @@ from datetime import date
 import json
 import os
 from pathlib import Path
+import re
 import struct
+from statistics import median
 from threading import Lock
+from time import monotonic
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 import zlib
 
 from google.cloud import bigquery
+from google.cloud import storage
+from google.api_core.exceptions import NotFound
 
 ROOT = Path(__file__).resolve().parents[1]
 GRID_CELL_LON = 0.52 / 58
@@ -29,8 +34,15 @@ _cache_lock = Lock()
 _cache_date: str | None = None
 _cache_cells: list[tuple[float, float, int, int]] | None = None
 _latest_available_date: str | None = None
+_available_dates: list[str] | None = None
+_available_dates_expires = 0.0
+_raster_cache: dict[str, list[tuple[float, float, int, int]]] = {}
+_data_cache: dict[str, tuple[float, dict[str, object]]] = {}
 VALUE_RASTER_MAGIC = b"SNVR"
 VALUE_RASTER_RECORD = struct.Struct(">ddII")
+DATE_CACHE_SECONDS = 300
+DATA_CACHE_SECONDS = 300
+MAX_RASTER_CACHE_DATES = 3
 
 
 def png_chunk(name: bytes, data: bytes) -> bytes:
@@ -76,17 +88,20 @@ def make_raster(cells: list[tuple[float, float, int, int]], metric: str,
 
 class SnowMapHandler(SimpleHTTPRequestHandler):
     client: bigquery.Client
+    storage_client: storage.Client | None
     table_prefix: str
+    raster_bucket: str | None
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, directory=str(ROOT / "web"), **kwargs)
 
-    def send_json(self, payload: object, status: int = 200) -> None:
+    def send_json(self, payload: object, status: int = 200,
+                  cache_control: str = "no-store") -> None:
         body = json.dumps(payload, separators=(",", ":")).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", cache_control)
         self.end_headers()
         self.wfile.write(body)
 
@@ -95,7 +110,7 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", "image/png")
         self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
+        self.send_header("Cache-Control", "public, max-age=86400")
         self.send_header("X-Grid-West", str(bounds[0]))
         self.send_header("X-Grid-South", str(bounds[1]))
         self.send_header("X-Grid-East", str(bounds[2]))
@@ -106,7 +121,16 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
     def do_GET(self) -> None:
         parsed = urlparse(self.path)
         params = parse_qs(parsed.query)
-        if parsed.path == "/api/dates":
+        if parsed.path == "/config/map-config.local.js" and os.getenv("SNOWMAP_GOOGLE_MAPS_API_KEY"):
+            body = ("window.GOOGLE_MAPS_API_KEY = "
+                    f"{json.dumps(os.environ['SNOWMAP_GOOGLE_MAPS_API_KEY'])};\n").encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/javascript; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=300")
+            self.end_headers()
+            self.wfile.write(body)
+        elif parsed.path == "/api/dates":
             self.handle_dates()
         elif parsed.path == "/api/status":
             self.handle_status()
@@ -120,16 +144,38 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
             super().do_GET()
 
     def handle_dates(self) -> None:
-        global _latest_available_date
-        query = f"""
-            SELECT DISTINCT CAST(date AS STRING) AS date
-            FROM `{self.table_prefix}.snodas_data_sandbox`
-            ORDER BY date DESC
-        """
-        dates = [row.date for row in self.client.query(query).result()]
+        # Keep filtering server-side cached, but let deploys immediately change the public date list.
+        self.send_json({"dates": self.available_dates()})
+
+    def available_dates(self) -> list[str]:
+        global _available_dates, _available_dates_expires, _latest_available_date
         with _cache_lock:
+            if _available_dates is not None and monotonic() < _available_dates_expires:
+                return _available_dates
+            query = f"""
+                SELECT DISTINCT CAST(date AS STRING) AS date
+                FROM `{self.table_prefix}.snodas_data_sandbox`
+                ORDER BY date DESC
+            """
+            dates = [row.date for row in self.client.query(query).result()]
+            if self.raster_bucket:
+                stored_raster_dates = set()
+                for blob in self.storage_client.list_blobs(
+                        self.raster_bucket, prefix="snodas_"):
+                    match = re.fullmatch(r"snodas_(\d{4})(\d{2})(\d{2})\.snvr", blob.name)
+                    if match:
+                        stored_raster_dates.add("-".join(match.groups()))
+                dates = [day for day in dates if day in stored_raster_dates]
+            _available_dates = dates
+            _available_dates_expires = monotonic() + DATE_CACHE_SECONDS
             _latest_available_date = dates[0] if dates else None
-        self.send_json({"dates": dates})
+            return dates
+
+    def require_available_date(self, selected_date: date) -> bool:
+        if selected_date.isoformat() in self.available_dates():
+            return True
+        self.send_json({"error": "No SNODAS observations are available for this date."}, 404)
+        return False
 
     def handle_status(self) -> None:
         query = f"""
@@ -140,14 +186,22 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
                FROM `{self.table_prefix}.snotel_daily`) AS snotel_date
         """
         row = next(iter(self.client.query(query).result()))
-        self.send_json({"snodasDate": row.snodas_date, "snotelDate": row.snotel_date})
+        self.send_json({"snodasDate": row.snodas_date, "snotelDate": row.snotel_date},
+                       cache_control="public, max-age=300")
 
     def parse_date(self, params: dict[str, list[str]]) -> date | None:
+        raw_date = (params.get("date") or [""])[0]
         try:
-            return date.fromisoformat((params.get("date") or [""])[0])
+            selected_date = date.fromisoformat(raw_date)
         except ValueError:
             self.send_json({"error": "Provide a date in YYYY-MM-DD format."}, 400)
             return None
+        if selected_date.isoformat() != raw_date:
+            self.send_json({"error": "Provide a date in YYYY-MM-DD format."}, 400)
+            return None
+        if not self.require_available_date(selected_date):
+            return None
+        return selected_date
 
     def fetch_cells(self, selected_date: date) -> list[tuple[float, float, int, int]]:
         query = f"""
@@ -169,10 +223,23 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         return ROOT / "data" / "processed" / "value_rasters" / f"snodas_{selected_date:%Y%m%d}.snvr"
 
     def read_value_raster(self, selected_date: date) -> list[tuple[float, float, int, int]] | None:
+        raw_date = selected_date.isoformat()
+        with _cache_lock:
+            cached = _raster_cache.get(raw_date)
+            if cached is not None:
+                return cached
+
         path = self.value_raster_path(selected_date)
-        if not path.is_file():
-            return None
-        raw = path.read_bytes()
+        if self.raster_bucket:
+            blob_name = f"snodas_{selected_date:%Y%m%d}.snvr"
+            try:
+                raw = self.storage_client.bucket(self.raster_bucket).blob(blob_name).download_as_bytes()
+            except NotFound:
+                return None
+        else:
+            if not path.is_file():
+                return None
+            raw = path.read_bytes()
         if len(raw) < 8 or raw[:4] != VALUE_RASTER_MAGIC:
             raise ValueError(f"Invalid value raster file: {path}")
         metadata_length = struct.unpack_from(">I", raw, 4)[0]
@@ -184,13 +251,20 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         expected_length = metadata["record_count"] * VALUE_RASTER_RECORD.size
         if len(payload) != expected_length:
             raise ValueError(f"Value raster record length is invalid: {path}")
-        return list(VALUE_RASTER_RECORD.iter_unpack(payload))
+        records = list(VALUE_RASTER_RECORD.iter_unpack(payload))
+        with _cache_lock:
+            _raster_cache[raw_date] = records
+            while len(_raster_cache) > MAX_RASTER_CACHE_DATES:
+                _raster_cache.pop(next(iter(_raster_cache)))
+        return records
 
     def query_cells(self, selected_date: date) -> list[tuple[float, float, int, int]]:
         global _cache_date, _cache_cells
         precomputed = self.read_value_raster(selected_date)
         if precomputed is not None:
             return precomputed
+        if self.raster_bucket:
+            raise FileNotFoundError(f"No value raster is available for {selected_date}.")
         raw_date = selected_date.isoformat()
         with _cache_lock:
             is_latest_date = raw_date == _latest_available_date
@@ -206,19 +280,19 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         selected_date = self.parse_date(params)
         if selected_date is None:
             return
+        cache_key = selected_date.isoformat()
+        with _cache_lock:
+            cached = _data_cache.get(cache_key)
+            cached_payload = (cached[1] if cached is not None and monotonic() < cached[0]
+                              else None)
+        if cached_payload is not None:
+            self.send_json(cached_payload, cache_control=f"public, max-age={DATA_CACHE_SECONDS}")
+            return
+        cells = self.query_cells(selected_date)
+        swe_values = [cell[2] for cell in cells]
+        depth_values = [cell[3] for cell in cells]
         date_param = bigquery.ScalarQueryParameter("selected_date", "DATE", selected_date)
         config = bigquery.QueryJobConfig(query_parameters=[date_param])
-        summary_query = f"""
-            SELECT COUNT(*) AS cell_count,
-                   COUNTIF(COALESCE(swe, 0) > 0) AS swe_count,
-                   COUNTIF(COALESCE(snow_depth, 0) > 0) AS depth_count,
-                   APPROX_QUANTILES(COALESCE(swe, 0), 100)[OFFSET(50)] AS median_swe,
-                   APPROX_QUANTILES(COALESCE(snow_depth, 0), 100)[OFFSET(50)] AS median_depth
-            FROM `{self.table_prefix}.snodas_data_sandbox`
-            WHERE date = @selected_date
-              AND (COALESCE(swe, 0) > 0 OR COALESCE(snow_depth, 0) > 0)
-        """
-        summary = next(iter(self.client.query(summary_query, job_config=config).result()))
         station_query = f"""
             SELECT s.station_name AS name, s.station_longitude AS lon,
                    s.station_latitude AS lat, COALESCE(d.swe_mm, 0) AS swe_mm
@@ -230,15 +304,20 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         stations = [[row.name or "SNOTEL station", row.lon, row.lat,
                      (row.swe_mm or 0) / 25.4]
                     for row in self.client.query(station_query, job_config=config).result()]
-        self.send_json({
+        payload = {
             "date": selected_date.isoformat(),
-            "cellCount": summary.cell_count or 0,
-            "sweCount": summary.swe_count or 0,
-            "depthCount": summary.depth_count or 0,
-            "medianSwe": summary.median_swe or 0,
-            "medianDepth": summary.median_depth or 0,
+            "cellCount": len(cells),
+            "sweCount": sum(value > 0 for value in swe_values),
+            "depthCount": sum(value > 0 for value in depth_values),
+            "medianSwe": median(swe_values) if swe_values else 0,
+            "medianDepth": median(depth_values) if depth_values else 0,
             "stations": stations,
-        })
+        }
+        with _cache_lock:
+            _data_cache[cache_key] = (monotonic() + DATA_CACHE_SECONDS, payload)
+            while len(_data_cache) > 64:
+                _data_cache.pop(next(iter(_data_cache)))
+        self.send_json(payload, cache_control=f"public, max-age={DATA_CACHE_SECONDS}")
 
     def handle_raster(self, params: dict[str, list[str]]) -> None:
         selected_date = self.parse_date(params)
@@ -249,9 +328,16 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         if metric not in METRIC_RANGES or palette not in PALETTES:
             self.send_json({"error": "Unsupported metric or color palette."}, 400)
             return
-        rendered = make_raster(self.query_cells(selected_date), metric, palette)
+        try:
+            cells = self.query_cells(selected_date)
+        except FileNotFoundError:
+            self.send_json({"error": "Snow raster is not available for this date yet."}, 503,
+                           cache_control="public, max-age=60")
+            return
+        rendered = make_raster(cells, metric, palette)
         if rendered is None:
             self.send_response(204)
+            self.send_header("Cache-Control", "public, max-age=86400")
             self.end_headers()
             return
         self.send_png(rendered[0], rendered[1])
@@ -270,12 +356,19 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         except ValueError:
             self.send_json({"error": "Provide valid latitude and longitude values."}, 400)
             return
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            self.send_json({"error": "Latitude or longitude is out of range."}, 400)
+            return
 
         match = None
         raw_date = selected_date.isoformat()
-        value_raster_exists = self.value_raster_path(selected_date).is_file()
+        value_cells = self.read_value_raster(selected_date)
+        value_raster_exists = value_cells is not None
+        if self.raster_bucket and not value_raster_exists:
+            self.send_json({"error": "Snow raster is not available for this date yet."}, 503,
+                           cache_control="public, max-age=60")
+            return
         if value_raster_exists:
-            value_cells = self.read_value_raster(selected_date) or []
             match = min((cell for cell in value_cells
                          if abs(cell[0] - lon) <= GRID_CELL_LON / 2
                          and abs(cell[1] - lat) <= GRID_CELL_LAT / 2),
@@ -316,26 +409,44 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
             self.send_json({"error": "No snow observation at this location."}, 404)
             return
         value = match[2] if metric == "swe" else match[3]
-        self.send_json({"lon": match[0], "lat": match[1], "value": value or 0})
+        self.send_json({"lon": match[0], "lat": match[1], "value": value or 0},
+                       cache_control="public, max-age=86400")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--host", default="127.0.0.1", help="Bind address (default: localhost only)")
-    parser.add_argument("--port", type=int, default=8000)
+    default_host = "0.0.0.0" if os.getenv("PORT") else "127.0.0.1"
+    parser.add_argument("--host", default=os.getenv("SNOWMAP_HOST", default_host),
+                        help="Bind address (Cloud Run uses 0.0.0.0)")
+    parser.add_argument("--port", type=int, default=int(os.getenv("PORT", "8000")))
     parser.add_argument("--project", default=os.getenv("SNOWMAP_GCP_PROJECT"),
                         help="Google Cloud project; otherwise uses ADC's configured project")
     parser.add_argument("--dataset", default=os.getenv("SNOWMAP_BIGQUERY_DATASET", "snowmap"))
+    parser.add_argument("--raster-bucket", default=os.getenv("SNOWMAP_RASTER_BUCKET"),
+                        help="Cloud Storage bucket for .snvr files; defaults to local files")
+    max_billed_bytes = os.getenv("SNOWMAP_BIGQUERY_MAX_BYTES_BILLED")
+    parser.add_argument("--max-billed-bytes", type=int,
+                        default=int(max_billed_bytes) if max_billed_bytes else None,
+                        help="Maximum BigQuery bytes billed per query (defaults to no limit locally; "
+                             "set 1073741824 for a 1 GiB cap)")
     args = parser.parse_args()
 
     client = bigquery.Client(project=args.project) if args.project else bigquery.Client()
+    client.default_query_job_config = bigquery.QueryJobConfig(
+        maximum_bytes_billed=args.max_billed_bytes
+    )
+    gcs_client = storage.Client(project=client.project) if args.raster_bucket else None
     handler = type("ConfiguredSnowMapHandler", (SnowMapHandler,), {
         "client": client,
+        "storage_client": gcs_client,
         "table_prefix": f"{client.project}.{args.dataset}",
+        "raster_bucket": args.raster_bucket,
     })
     server = ThreadingHTTPServer((args.host, args.port), handler)
-    print(f"SnowMap local site: http://{args.host}:{args.port}/")
+    print(f"SnowMap site listening on {args.host}:{args.port}")
     print(f"BigQuery source: {client.project}.{args.dataset}")
+    print(f"Value rasters: gs://{args.raster_bucket}/" if args.raster_bucket
+          else "Value rasters: local filesystem")
     try:
         server.serve_forever()
     except KeyboardInterrupt:

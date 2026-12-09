@@ -6,6 +6,7 @@ import argparse
 import csv
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date, timedelta
+import os
 from pathlib import Path
 import re
 import subprocess
@@ -17,6 +18,7 @@ from urllib.request import Request, urlopen
 
 from google.api_core.exceptions import NotFound
 from google.cloud import bigquery
+from google.cloud import storage
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -161,6 +163,21 @@ def run_command(command: list[str]) -> str:
     return result.stdout
 
 
+def build_and_upload_value_raster(day_key: str, csv_path: Path, args: argparse.Namespace,
+                                  storage_client: storage.Client) -> Path:
+    day = date.fromisoformat(day_key)
+    raster_path = args.processed_dir / "value_rasters" / f"snodas_{day:%Y%m%d}.snvr"
+    command = [
+        sys.executable, str(ROOT / "scripts" / "build_value_raster.py"),
+        "--date", day_key, "--input", str(csv_path), "--output", str(raster_path),
+    ]
+    run_command(command)
+    storage_client.bucket(args.raster_bucket).blob(raster_path.name).upload_from_filename(
+        raster_path, content_type="application/octet-stream"
+    )
+    return raster_path
+
+
 def process_day(day: date, index: int, total: int, args: argparse.Namespace):
     day_key = day.isoformat()
     url = archive_url(day)
@@ -184,7 +201,8 @@ def process_day(day: date, index: int, total: int, args: argparse.Namespace):
         ])
         if downloaded_now and not args.keep_archives:
             archive.unlink(missing_ok=True)
-        print(f"[{index}/{total}] {day_key}: extracted; queued for BigQuery", flush=True)
+        print(f"[{index}/{total}] {day_key}: extracted; ready for downstream processing",
+              flush=True)
         return ({
             "date": day_key, "status": "extracted", "rows": "",
             "source_url": url,
@@ -226,6 +244,8 @@ def main() -> None:
                         help="Keep archives downloaded by this run after successful loads")
     parser.add_argument("--keep-csv", action="store_true",
                         help="Keep extracted daily CSVs after successful loads")
+    parser.add_argument("--raster-bucket", default=os.getenv("SNODAS_RASTER_BUCKET"),
+                        help="Upload generated .snvr files to this Cloud Storage bucket")
     args = parser.parse_args()
 
     if args.end < args.start:
@@ -244,19 +264,34 @@ def main() -> None:
         print("--resume is accepted for compatibility; dates already in BigQuery are skipped",
               flush=True)
     already_loaded = existing_observation_dates(args)
+    raster_storage_client = storage.Client(project=args.project) if args.raster_bucket else None
     pending = []
+    extracted_csvs: dict[str, Path] = {}
+    needs_bq_load: set[str] = set()
     for index, day in enumerate(dates_between(args.start, args.end), start=1):
+        day_key = day.isoformat()
         if day in already_loaded:
+            if not raster_storage_client:
+                continue
+            object_name = f"snodas_{day:%Y%m%d}.snvr"
+            if raster_storage_client.bucket(args.raster_bucket).blob(object_name).exists():
+                continue
+            cached_csv = args.processed_dir / f"snodas_utah_{day:%Y%m%d}.csv"
+            if cached_csv.is_file():
+                extracted_csvs[day_key] = cached_csv
+            else:
+                # Job filesystems are temporary, so rebuild from source if a prior upload failed.
+                pending.append((index, day))
             continue
         pending.append((index, day))
-    skipped = total - len(pending)
+        needs_bq_load.add(day_key)
+    skipped = total - len(pending) - len(extracted_csvs)
     if skipped:
-        print(f"Skipping {skipped} date(s) already present in BigQuery", flush=True)
-    if not pending:
-        print("All dates in the requested range are already loaded", flush=True)
+        print(f"Skipping {skipped} date(s) already loaded with rasters", flush=True)
+    if not pending and not extracted_csvs:
+        print("All requested dates are loaded and have rasters", flush=True)
 
     failures = 0
-    extracted_csvs: dict[str, Path] = {}
     with ThreadPoolExecutor(max_workers=args.workers) as executor:
         futures = {
             executor.submit(process_day, day, index, total, args): day
@@ -277,45 +312,62 @@ def main() -> None:
         )
 
     loaded_dates = 0
+    rebuilt_rasters = 0
     load_items = sorted(extracted_csvs.items())
-    for load_index, (day_key, csv_path) in enumerate(load_items):
-        write_disposition = "WRITE_APPEND"
-        try:
+    for day_key, csv_path in load_items:
+        row_count = records.get(day_key, {}).get("rows", "")
+        if day_key in needs_bq_load:
             command = [
                 sys.executable, str(ROOT / "scripts" / "load_bigquery.py"),
                 "snodas", str(csv_path), "--project", args.project,
                 "--dataset", args.dataset, "--table", args.table,
-                "--write-disposition", write_disposition,
-            ]
-            command.append(
+                "--write-disposition", "WRITE_APPEND",
                 "--ingestion-time-partitioned"
                 if args.ingestion_time_partitioned
-                else "--no-ingestion-time-partitioned"
-            )
-            if load_index == len(load_items) - 1:
-                # Keep the destination table inside the BigQuery sandbox limit.
-                command.extend(["--table-expiration-days", "59"])
-            output = run_command(command)
-            match = re.search(r"Loaded ([\d,]+) cell-date rows", output)
-            row_count = match.group(1).replace(",", "") if match else ""
-            records[day_key].update(status="loaded", rows=row_count)
-            save_manifest(args.manifest, records)
-            if not args.keep_csv:
-                csv_path.unlink(missing_ok=True)
-            print(f"{day_key}: loaded {row_count or 'unknown'} rows ({write_disposition})",
-                  flush=True)
+                else "--no-ingestion-time-partitioned",
+                "--table-expiration-days", "59",
+            ]
+            try:
+                output = run_command(command)
+                match = re.search(r"Loaded ([\d,]+) cell-date rows", output)
+                row_count = match.group(1).replace(",", "") if match else ""
+            except Exception as error:
+                records[day_key].update(status=f"failed_{type(error).__name__}", rows="")
+                save_manifest(args.manifest, records)
+                print(f"{day_key}: BigQuery load failed ({type(error).__name__})", flush=True)
+                raise SystemExit(
+                    "BigQuery load stopped; inspect the manifest before retrying the date range"
+                )
+
+        if raster_storage_client:
+            try:
+                raster_path = build_and_upload_value_raster(
+                    day_key, csv_path, args, raster_storage_client
+                )
+                raster_path.unlink(missing_ok=True)
+            except Exception as error:
+                records[day_key].update(status="failed_raster_upload", rows=row_count)
+                save_manifest(args.manifest, records)
+                print(f"{day_key}: raster generation/upload failed ({type(error).__name__}); "
+                      "date will be retried on a later run", flush=True)
+                raise SystemExit("Value raster upload failed")
+
+        records[day_key].update(status="loaded", rows=row_count)
+        save_manifest(args.manifest, records)
+        if not args.keep_csv:
+            csv_path.unlink(missing_ok=True)
+        if day_key in needs_bq_load:
+            raster_note = " and uploaded raster" if raster_storage_client else ""
+            print(f"{day_key}: loaded {row_count or 'unknown'} rows{raster_note}", flush=True)
             loaded_dates += 1
-        except Exception as error:
-            records[day_key].update(status=f"failed_{type(error).__name__}", rows="")
-            save_manifest(args.manifest, records)
-            print(f"{day_key}: BigQuery load failed ({type(error).__name__})", flush=True)
-            raise SystemExit(
-                "BigQuery load stopped; inspect the manifest before retrying the date range"
-            )
+        else:
+            print(f"{day_key}: rebuilt missing raster without reloading BigQuery", flush=True)
+            rebuilt_rasters += 1
 
     missing = sum(1 for _, day in pending
                   if records.get(day.isoformat(), {}).get("status") == "missing_source")
-    print(f"Backfill complete: {loaded_dates} loaded dates; {missing} dates had no source archive")
+    print(f"Backfill complete: {loaded_dates} loaded dates; {rebuilt_rasters} rasters rebuilt; "
+          f"{missing} dates had no source archive")
     print(f"BigQuery table: {args.project}.{args.dataset}.{args.table}")
     print(f"Manifest: {args.manifest}")
 

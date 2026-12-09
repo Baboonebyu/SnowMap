@@ -1,0 +1,19 @@
+FROM python:3.12-slim
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1
+
+WORKDIR /app
+
+COPY requirements.txt ./
+RUN python -m pip install --no-cache-dir -r requirements.txt
+
+COPY scripts/serve_local.py ./scripts/serve_local.py
+COPY web/ ./web/
+
+RUN useradd --uid 10001 --create-home snowmap \
+    && chown -R snowmap:snowmap /app
+
+USER snowmap
+
+CMD ["python", "scripts/serve_local.py", "--host", "0.0.0.0"]

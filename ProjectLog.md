@@ -13,3 +13,4 @@
 |12/5/26|4.5 hour|Worked on the website got somewhat good local version|
 12/7/26|1 hour|fixed up the website and made it better|
 12/7/26|2 hour|Connected the data to the local site and started using raster overlay to reduce lag|
+12/8/26|1 hour 40 min| worked on getting the website hosted and creating all the rasters|

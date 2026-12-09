@@ -56,7 +56,7 @@ function humanDate(iso) {
 
 function initializeGoogleMap() {
   const apiKey = window.GOOGLE_MAPS_API_KEY;
-  if (!apiKey) throw new Error('Add your Google Maps Demo Key to web/config/map-config.local.js.');
+  if (!apiKey) throw new Error('Configure the Google Maps browser key for this site.');
   window.initSnowMap = () => {
     googleMap = new google.maps.Map(document.querySelector('#google-map'), {
       center: initialMapView.center, zoom: initialMapView.zoom,
