@@ -120,7 +120,9 @@ function initializeGoogleMap() {
               `${metricName}: ${Number(displayedValue.toFixed(1)).toLocaleString()} ${selectedUnit}`);
           })
           .catch(error => {
-            if (requestId === cellRequestId) showTooltip(position, 'SNODAS', error.message);
+            if (requestId === cellRequestId) {
+              showTooltip(position, 'SNODAS', error.message);
+            }
           });
         return;
       }
@@ -172,10 +174,13 @@ function drawSnowOverlay(overlay) {
   if (snowToggle.checked && rasterImage && rasterBounds) {
     const northwest = pixel(rasterBounds.west, rasterBounds.north);
     const southeast = pixel(rasterBounds.east, rasterBounds.south);
+    context.save();
     context.globalAlpha = .65;
+    context.imageSmoothingEnabled = false;
+    context.filter = 'blur(0.5px)';
     context.drawImage(rasterImage, northwest.x, northwest.y,
       southeast.x - northwest.x, southeast.y - northwest.y);
-    context.globalAlpha = 1;
+    context.restore();
   }
   context.restore();
   if (stationToggle.checked) stations.forEach(station => {
@@ -247,7 +252,7 @@ function updateView() {
 
 async function loadRaster(date) {
   const requestId = ++rasterRequestId;
-  const params = new URLSearchParams({ date, metric, palette: colorScheme });
+  const params = new URLSearchParams({ date, metric, palette: colorScheme, projection: 'mercator-v1' });
   const response = await fetch(`/api/raster?${params}`);
   if (!response.ok && response.status !== 204) {
     const error = await response.json();

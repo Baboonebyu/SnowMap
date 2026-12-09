@@ -20,7 +20,7 @@ The AWDB fetch and BigQuery load are rerunnable. Loading replaces only date part
 
 ### Daily SNOTEL update
 
-Run `scripts/update_snotel_daily.py` once each day after AWDB has published its latest daily observations. It reads `MAX(observation_date)` from the destination daily table and fetches through yesterday, starting seven days before that maximum by default. The overlap refreshes provisional values and flags; reruns replace the same date partitions. When the table is missing or empty, it starts at `--initial-start` (default `2025-10-01`). BigQuery auth uses Application Default Credentials, and the dataset must already exist.
+Run `scripts/update_snotel_daily.py` once each day after AWDB has published its latest daily observations. It reads `MAX(observation_date)` from the destination daily table and fetches through yesterday, starting seven days before that maximum by default. The overlap refreshes provisional values and flags; reruns replace the same date partitions. When the table is missing or empty, it starts at `--initial-start` (default `2025-10-01`). BigQuery auth uses Application Default Credentials, and the dataset must already exist. The scheduled SNODAS updater also runs this SNOTEL updater after SNODAS succeeds, using the same project and dataset.
 
 ```bash
 python scripts/update_snotel_daily.py --project snowmap-515822 --dataset snowmap
@@ -90,7 +90,7 @@ The loader sets the raw table to expire 59 days after the latest successful load
 
 ### Daily SNODAS update
 
-Run `scripts/update_snodas_daily.py` each morning. It checks the previous day plus the two preceding days by default, downloading and appending only dates not already in `snodas_data_sandbox`. This retries recent dates whose archives were missing while leaving loaded dates untouched.
+Run `scripts/update_snodas_daily.py` each morning. It checks the previous day plus the two preceding days by default, downloading and appending only dates not already in `snodas_data_sandbox`. This retries recent dates whose archives were missing while leaving loaded dates untouched. After SNODAS succeeds, it runs `scripts/update_snotel_daily.py` for the same project and dataset; that updater refreshes the latest SNOTEL dates and loads them into `snotel_daily`.
 
 ```bash
 python scripts/update_snodas_daily.py --project snowmap-515822 --dataset snowmap

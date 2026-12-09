@@ -73,6 +73,17 @@ def main() -> None:
     if result.returncode:
         raise SystemExit(f"SNODAS daily update failed with exit code {result.returncode}")
 
+    # Keep the scheduled Cloud Run job as the single daily entry point for both
+    # snow datasets. SNOTEL maintains its own BigQuery-based overlap window.
+    snotel_command = [
+        sys.executable, str(ROOT / "scripts" / "update_snotel_daily.py"),
+        "--project", args.project, "--dataset", args.dataset,
+    ]
+    print("Starting daily SNOTEL update", flush=True)
+    snotel_result = subprocess.run(snotel_command, cwd=ROOT, check=False)
+    if snotel_result.returncode:
+        raise SystemExit(f"SNOTEL daily update failed with exit code {snotel_result.returncode}")
+
 
 if __name__ == "__main__":
     main()

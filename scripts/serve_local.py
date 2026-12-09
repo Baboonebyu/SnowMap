@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 from datetime import date
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -21,8 +22,8 @@ from google.cloud import storage
 from google.api_core.exceptions import NotFound
 
 ROOT = Path(__file__).resolve().parents[1]
-GRID_CELL_LON = 0.52 / 58
-GRID_CELL_LAT = 0.64 / 75
+GRID_CELL_LON = 1 / 120
+GRID_CELL_LAT = 1 / 120
 METRIC_RANGES = {"depth": 2400, "swe": 950}
 PALETTES = {
     "classic": ["#f4f9fd", "#e3f1f9", "#cee5f3", "#b4d7eb", "#95c5e2", "#73aed2", "#5497c0", "#3c7faa", "#2d6891", "#24527a", "#193e60"],
@@ -49,6 +50,17 @@ def png_chunk(name: bytes, data: bytes) -> bytes:
     return struct.pack(">I", len(data)) + name + data + struct.pack(">I", zlib.crc32(name + data) & 0xFFFFFFFF)
 
 
+def mercator_y(latitude: float) -> float:
+    latitude = max(-85.05112878, min(85.05112878, latitude))
+    radians = math.radians(latitude)
+    return math.degrees(math.log(math.tan(math.pi / 4 + radians / 2)))
+
+
+def inverse_mercator_y(projected_y: float) -> float:
+    radians = math.radians(projected_y)
+    return math.degrees(2 * math.atan(math.exp(radians)) - math.pi / 2)
+
+
 def make_raster(cells: list[tuple[float, float, int, int]], metric: str,
                 palette: str) -> tuple[bytes, tuple[float, float, float, float]] | None:
     colors = PALETTES[palette]
@@ -63,17 +75,25 @@ def make_raster(cells: list[tuple[float, float, int, int]], metric: str,
     min_lat = min(cell[1] for cell in active)
     max_lat = max(cell[1] for cell in active)
     width = max(1, round((max_lon - min_lon) / GRID_CELL_LON) + 1)
-    height = max(1, round((max_lat - min_lat) / GRID_CELL_LAT) + 1)
+    north_y = mercator_y(max_lat + GRID_CELL_LAT / 2)
+    south_y = mercator_y(min_lat - GRID_CELL_LAT / 2)
+    projected_cell_height = mercator_y(min_lat + GRID_CELL_LAT / 2) - south_y
+    height = max(1, math.ceil((north_y - south_y) / projected_cell_height))
     pixels = bytearray(width * height * 4)
+    projected_height = north_y - south_y
     for lon, lat, swe, depth in active:
         value = swe if metric == "swe" else depth
         col = round((lon - min_lon) / GRID_CELL_LON)
-        row = round((max_lat - lat) / GRID_CELL_LAT)
+        cell_north_y = mercator_y(lat + GRID_CELL_LAT / 2)
+        cell_south_y = mercator_y(lat - GRID_CELL_LAT / 2)
+        row_start = max(0, math.ceil((north_y - cell_north_y) / projected_height * height - 0.5))
+        row_stop = min(height, math.ceil((north_y - cell_south_y) / projected_height * height - 0.5))
         color_index = sum(value > max_value * (index + 1) / (len(colors) - 1)
                           for index in range(len(colors) - 1))
         color = bytes.fromhex(colors[color_index][1:])
-        offset = (row * width + col) * 4
-        pixels[offset:offset + 4] = color + b"\xff"
+        for row in range(row_start, row_stop):
+            offset = (row * width + col) * 4
+            pixels[offset:offset + 4] = color + b"\xff"
 
     scanlines = b"".join(b"\x00" + pixels[row * width * 4:(row + 1) * width * 4]
                           for row in range(height))
@@ -81,8 +101,8 @@ def make_raster(cells: list[tuple[float, float, int, int]], metric: str,
     png = (b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", ihdr)
            + png_chunk(b"IDAT", zlib.compress(scanlines, 6))
            + png_chunk(b"IEND", b""))
-    bounds = (min_lon - GRID_CELL_LON / 2, min_lat - GRID_CELL_LAT / 2,
-              max_lon + GRID_CELL_LON / 2, max_lat + GRID_CELL_LAT / 2)
+    bounds = (min_lon - GRID_CELL_LON / 2, inverse_mercator_y(south_y),
+              max_lon + GRID_CELL_LON / 2, inverse_mercator_y(north_y))
     return png, bounds
 
 
@@ -432,9 +452,10 @@ def main() -> None:
     args = parser.parse_args()
 
     client = bigquery.Client(project=args.project) if args.project else bigquery.Client()
-    client.default_query_job_config = bigquery.QueryJobConfig(
-        maximum_bytes_billed=args.max_billed_bytes
-    )
+    if args.max_billed_bytes is not None:
+        client.default_query_job_config = bigquery.QueryJobConfig(
+            maximum_bytes_billed=args.max_billed_bytes
+        )
     gcs_client = storage.Client(project=client.project) if args.raster_bucket else None
     handler = type("ConfiguredSnowMapHandler", (SnowMapHandler,), {
         "client": client,
