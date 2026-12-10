@@ -37,7 +37,7 @@ const sharedPalette = sharedParams.get('palette');
 const initialMapView = {
   center: Number.isFinite(sharedLat) && Number.isFinite(sharedLng) && sharedParams.has('lat') && sharedParams.has('lng')
     ? { lat: sharedLat, lng: sharedLng } : { lat: 39.4, lng: -111.6 },
-  zoom: Number.isFinite(sharedZoom) && sharedParams.has('zoom') ? Math.min(15, Math.max(4, sharedZoom)) : 6.5
+  zoom: Number.isFinite(sharedZoom) && sharedParams.has('zoom') ? Math.min(15, Math.max(4, sharedZoom)) : 6.8
 };
 const colorSchemes = {
   classic: ['#f4f9fd', '#e3f1f9', '#cee5f3', '#b4d7eb', '#95c5e2', '#73aed2', '#5497c0', '#3c7faa', '#2d6891', '#24527a', '#193e60'],
@@ -72,7 +72,7 @@ function initializeGoogleMap() {
   window.initSnowMap = () => {
     googleMap = new google.maps.Map(document.querySelector('#google-map'), {
       center: initialMapView.center, zoom: initialMapView.zoom,
-      mapTypeControl: true, streetViewControl: false, fullscreenControl: true,
+      mapTypeControl: true, streetViewControl: false, fullscreenControl: false,
       zoomControl: false, clickableIcons: false, gestureHandling: 'greedy',
       restriction: {
         latLngBounds: { north: 49.5, south: 31, west: -125, east: -101 },
@@ -91,15 +91,19 @@ function initializeGoogleMap() {
     const redrawOverlay = () => requestAnimationFrame(() => {
       if (snowOverlay) drawSnowOverlay(snowOverlay);
     });
-    new ResizeObserver(() => {
+    const resizeMapAndRedraw = () => {
       const center = googleMap.getCenter();
       google.maps.event.trigger(googleMap, 'resize');
       if (center) googleMap.setCenter(center);
       redrawOverlay();
-    }).observe(mapElement);
+    };
+    new ResizeObserver(resizeMapAndRedraw).observe(mapElement);
     document.addEventListener('fullscreenchange', () => {
-      redrawOverlay();
-      setTimeout(redrawOverlay, 250);
+      requestAnimationFrame(() => {
+        resizeMapAndRedraw();
+        setTimeout(resizeMapAndRedraw, 150);
+        setTimeout(resizeMapAndRedraw, 400);
+      });
     });
     window.addEventListener('resize', redrawOverlay);
     googleMap.addListener('click', event => {
@@ -143,7 +147,10 @@ function initializeGoogleMap() {
       showTooltip({ clientX: box.left + clicked.x, clientY: box.top + clicked.y }, station.name,
         `${formattedValue}${formattedValue === 'No data' ? '' : ` ${unit}`} ${metricName} · SNOTEL observation`);
     });
-    googleMap.addListener('idle', hideTooltip);
+    googleMap.addListener('idle', () => {
+      hideTooltip();
+      redrawOverlay();
+    });
     document.querySelector('#summary-copy').textContent = 'Click a snow cell or station for details; drag to pan.';
   };
   const script = document.createElement('script');
@@ -156,11 +163,8 @@ function initializeGoogleMap() {
 function drawSnowOverlay(overlay) {
   const canvas = overlay.canvas;
   const mapRect = mapElement.getBoundingClientRect();
-  const paneRect = canvas.parentElement.getBoundingClientRect();
   const width = Math.max(1, Math.round(mapRect.width));
   const height = Math.max(1, Math.round(mapRect.height));
-  canvas.style.left = `${mapRect.left - paneRect.left}px`;
-  canvas.style.top = `${mapRect.top - paneRect.top}px`;
   const ratio = window.devicePixelRatio || 1;
   if (canvas.width !== width * ratio || canvas.height !== height * ratio) {
     canvas.width = width * ratio; canvas.height = height * ratio;
@@ -171,6 +175,10 @@ function drawSnowOverlay(overlay) {
   context.clearRect(0, 0, width, height);
   const projection = overlay.getProjection();
   if (!projection) return;
+  const topLeft = projection.fromContainerPixelToLatLng(new google.maps.Point(0, 0));
+  const paneOrigin = projection.fromLatLngToDivPixel(topLeft);
+  canvas.style.left = `${paneOrigin.x}px`;
+  canvas.style.top = `${paneOrigin.y}px`;
   const pixel = (lon, lat) => projection.fromLatLngToContainerPixel({ lat, lng: lon });
 
   const inverse = (x, y) => ({ lng: (x - 120) / 58 - 117.2, lat: 42.8 - (y - 20) / 75 });
