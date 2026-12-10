@@ -8,9 +8,15 @@ The goal with this project is to make data about Utah's snow more accessible and
 The current tools out there for seeing snow levels that I was able to find were not quite what I wanted. I had found county wide maps however while useful I felt these were too generalized. I know from personal experience that snow and weather conditions can vary from one side of Utah county to another.  
 
 ## What I learned
-
-
-
+### How to deal with larger datasets
+   
+  This is the largest amount of data I have worked with. It came out to a couple of GB a year. I was hoping to have a larger historical backlog but due to the free tier constraints for Big Query and wanting to save some of that for future incoming data I only backfilled a year. Also with this I worked to design a schema that would help reduce the amount of stored data. See more on that below.  
+  
+### The importance of having good AI prompts
+  This is necessary whenever you are coding with AI. However when it came to designing the website I did a really bad job on this and as such had to spend a while having it fix different things. Part of this is I didn't have a plan going into it. If I would have taken some time to mock out or plan what I wanted I could have done better at creating it. I did find that having AI to make a plan first before Implementing the changes tended to get me better results however if I was better at prompting this would have likely been less nessary. 
+### How to use the Google Cloud Platform (GCP)
+  For a past project I had used GitHub actions and was very disappointed with the issues it had. as such I wanted to find a better way. I thought about local hosting the intake script but choose to use Google's Cloud Scheduler and Cloud Run. 
+  Looking more into it I don't think I needed to use Cloud Scheduler. I could have just used Cloud Run as I later found A place I could add a schedule to it. I also used Big Query to hold the data and it all connected really nicely. I also got to use Google Maps but that is a different product from what I can tell.
 
 ## License
 
