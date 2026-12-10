@@ -144,8 +144,11 @@ function initializeGoogleMap() {
       const stationValue = stationValueMm == null ? null : (unit === 'in' ? stationValueMm / 25.4 : stationValueMm);
       const formattedValue = Number.isFinite(stationValue) ? stationValue.toFixed(1) : 'No data';
       const metricName = metric === 'swe' ? 'SWE' : 'Snow depth';
+      const elevation = Number.isFinite(station.elevationFt)
+        ? `${Math.round(station.elevationFt).toLocaleString()} ft`
+        : 'Unknown';
       showTooltip({ clientX: box.left + clicked.x, clientY: box.top + clicked.y }, station.name,
-        `${formattedValue}${formattedValue === 'No data' ? '' : ` ${unit}`} ${metricName} · SNOTEL observation`);
+        `Elevation: ${elevation}<br>${formattedValue}${formattedValue === 'No data' ? '' : ` ${unit}`} ${metricName} · SNOTEL observation`);
     });
     googleMap.addListener('idle', () => {
       hideTooltip();
@@ -225,12 +228,16 @@ function updateLegendRamp() {
 
 function showTooltip(event, title, detail) {
   tooltip.innerHTML = `<strong>${title}</strong><span>${detail}</span>`;
-  const box = mapCanvas.getBoundingClientRect();
-  const x = event.clientX ? event.clientX - box.left + 10 : box.width * 0.58;
-  const y = event.clientY ? event.clientY - box.top + 8 : box.height * 0.3;
-  tooltip.style.left = `${Math.min(Math.max(8, x), box.width - 155)}px`;
-  tooltip.style.top = `${Math.min(Math.max(8, y), box.height - 54)}px`;
   tooltip.classList.add('visible');
+  const box = mapCanvas.getBoundingClientRect();
+  const pointerX = event.clientX ? event.clientX - box.left : box.width * 0.58;
+  const pointerY = event.clientY ? event.clientY - box.top : box.height * 0.3;
+  const x = Math.min(Math.max(8, pointerX + 10), box.width - tooltip.offsetWidth - 8);
+  let y = pointerY + 8;
+  if (y + tooltip.offsetHeight > box.height - 8) y = pointerY - tooltip.offsetHeight - 8;
+  y = Math.min(Math.max(8, y), box.height - tooltip.offsetHeight - 8);
+  tooltip.style.left = `${x}px`;
+  tooltip.style.top = `${y}px`;
 }
 function hideTooltip() { tooltip.classList.remove('visible'); }
 
@@ -335,7 +342,9 @@ async function fetchData(date) {
   document.querySelector('#selected-date-label').textContent = humanDate(observationDate);
   syncTimelineToDate(observationDate);
   dailySummary = data;
-  stations = data.stations.map(([name, lon, lat, sweMm, depthMm]) => ({ lon, lat, name, sweMm, depthMm }));
+  stations = data.stations.map(([name, lon, lat, sweMm, depthMm, elevationFt]) => ({
+    lon, lat, name, sweMm, depthMm, elevationFt
+  }));
   document.querySelector('#station-count').textContent = stations.length;
   updateView(); renderStations();
 }

@@ -16,4 +16,5 @@
 12/8/26|3 hour| worked on getting the website hosted and creating all the rasters|
 12/9/26|1 hour|Presenting in class and collaboration|
 12/9/26|1.5 hour|Had to update the website to use the Mercator. I also added the snotel data to bigquery|
-12/9/26|||
+12/9/26|1.5 hours|Build the about page and worked on improving things. Also added in the timeline feature and started the readme. |
+12/10/26|||

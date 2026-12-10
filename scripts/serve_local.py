@@ -315,7 +315,8 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
         config = bigquery.QueryJobConfig(query_parameters=[date_param])
         station_query = f"""
             SELECT s.station_name AS name, s.station_longitude AS lon,
-                   s.station_latitude AS lat, d.swe_mm AS swe_mm,
+                   s.station_latitude AS lat, s.station_elevation_ft AS elevation_ft,
+                   d.swe_mm AS swe_mm,
                    d.snow_depth_mm AS snow_depth_mm
             FROM `{self.table_prefix}.snotel_daily` AS d
             JOIN `{self.table_prefix}.snotel_station` AS s USING (station_triplet)
@@ -323,7 +324,7 @@ class SnowMapHandler(SimpleHTTPRequestHandler):
               AND s.station_longitude IS NOT NULL AND s.station_latitude IS NOT NULL
         """
         stations = [[row.name or "SNOTEL station", row.lon, row.lat,
-                     row.swe_mm, row.snow_depth_mm]
+                     row.swe_mm, row.snow_depth_mm, row.elevation_ft]
                     for row in self.client.query(station_query, job_config=config).result()]
         payload = {
             "date": selected_date.isoformat(),
