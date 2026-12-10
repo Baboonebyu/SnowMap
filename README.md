@@ -1,6 +1,8 @@
 # SnowMap Project
 This project was created as a personal project and for my CS 452 class. However for that class we were just told to make something so this is primarily a personal project. I decided to do this after I learned about how data pipelines work and thought this would be a cool application of these skills. This also was a great opportunity to learn how to build with AI. I used Chat-GPT's codex for this project with a little help in initial planning from Claude.
 
+View the website with the data [here](https://snowmap-web-981534773661.us-west3.run.app/)
+
 ## Purpose of the Project
 
 The goal with this project is to make data about Utah's snow more accessible and to hopefully bring more attention and awareness to the drought conditions in Utah and throughout the Western United States. This has been a problem for about 25 years and only looks to be getting worse. Our reservoirs levels are dropping and the weather patterns are becoming more inconsistent. While just one person there are limits to what I can do to help conserve and manage water I can help spread awareness. 
@@ -13,6 +15,9 @@ This tool provides a overlay map with up to 1km resolution on the data. You can 
 ![Demo Gif](./images/Snowgif.gif)
 
 This is a short Gif of it in action. Due to gif limits I was only able to show a short part of it.
+
+## Features
+
 
 
 ## What I learned
