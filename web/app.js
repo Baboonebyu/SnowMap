@@ -37,7 +37,7 @@ const sharedPalette = sharedParams.get('palette');
 const initialMapView = {
   center: Number.isFinite(sharedLat) && Number.isFinite(sharedLng) && sharedParams.has('lat') && sharedParams.has('lng')
     ? { lat: sharedLat, lng: sharedLng } : { lat: 39.4, lng: -111.6 },
-  zoom: Number.isFinite(sharedZoom) && sharedParams.has('zoom') ? Math.min(15, Math.max(4, sharedZoom)) : 6.8
+  zoom: Number.isFinite(sharedZoom) && sharedParams.has('zoom') ? Math.min(15, Math.max(4, sharedZoom)) : 5.8
 };
 const colorSchemes = {
   classic: ['#f4f9fd', '#e3f1f9', '#cee5f3', '#b4d7eb', '#95c5e2', '#73aed2', '#5497c0', '#3c7faa', '#2d6891', '#24527a', '#193e60'],
@@ -75,8 +75,10 @@ function initializeGoogleMap() {
       mapTypeControl: true, streetViewControl: false, fullscreenControl: false,
       zoomControl: false, clickableIcons: false, gestureHandling: 'greedy',
       restriction: {
-        latLngBounds: { north: 49.5, south: 31, west: -125, east: -101 },
-        strictBounds: true
+        // Utah's bounding box plus roughly 100 miles on each side.
+        latLngBounds: { north: 43.5, south: 35.5, west: -116, east: -107.1 },
+        // Let the viewport zoom out far enough to show Utah while keeping panning near the region.
+        strictBounds: false
       }
     });
     snowOverlay = new google.maps.OverlayView();
@@ -792,7 +794,7 @@ paletteSelect.addEventListener('change', () => {
 document.querySelector('#zoom-in').addEventListener('click', () => { if (googleMap) googleMap.setZoom(googleMap.getZoom() + 1); });
 document.querySelector('#zoom-out').addEventListener('click', () => { if (googleMap) googleMap.setZoom(googleMap.getZoom() - 1); });
 document.querySelector('#reset-map').addEventListener('click', () => {
-  if (googleMap) { googleMap.setCenter({ lat: 39.4, lng: -111.6 }); googleMap.setZoom(6.5); }
+  if (googleMap) { googleMap.setCenter({ lat: 39.4, lng: -111.6 }); googleMap.setZoom(5.8); }
 });
 document.querySelector('#share-button').addEventListener('click', async event => {
   const button = event.currentTarget;
