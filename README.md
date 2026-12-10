@@ -5,7 +5,7 @@ This project was created as a personal project and for my CS 452 class. However 
 
 The goal with this project is to make data about Utah's snow more accessible and to hopefully bring more attention and awareness to the drought conditions in Utah and throughout the Western United States. This has been a problem for about 25 years and only looks to be getting worse. Our reservoirs levels are dropping and the weather patterns are becoming more inconsistent. While just one person there are limits to what I can do to help conserve and manage water I can help spread awareness. 
 
-The current tools out there for seeing snow levels that I was able to find were not quite what I wanted. I had found county wide maps however while useful I felt these were too generalized. I know from personal experience that snow and weather conditions can vary from one side of Utah county to another.  
+The current tools out there for seeing snow levels that I was able to find were not quite what I wanted. I had found county wide maps however while useful I felt these were too generalized. I know from personal experience that snow and weather conditions can vary from one side of Utah county to another. They also tend to be not responsive. I wanted responsiveness to be at the forefront of my project.
 
 This tool provides a overlay map with up to 1km resolution on the data. You can click on any cell to get the depth/SWE as well. SNOTEL stations are also displayed and can be selected for more precise measurements. You also can use the timeline feature to view how the snow across the state changes over a set period of time. 
 
@@ -20,6 +20,9 @@ This tool provides a overlay map with up to 1km resolution on the data. You can 
 ### How to use the Google Cloud Platform (GCP)
   For a past project I had used GitHub actions and was very disappointed with the issues it had. as such I wanted to find a better way. I thought about local hosting the intake script but choose to use Google's Cloud Scheduler and Cloud Run. 
   Looking more into it I don't think I needed to use Cloud Scheduler. I could have just used Cloud Run as I later found A place I could add a schedule to it. I also used Big Query to hold the data and it all connected really nicely. I also got to use Google Maps but that is a different product from what I can tell.
+  
+### Speeding up the overlay
+One cool thing I did was change the overlay from individual cells to a raster overlay. Redrawing all the cells caused a bunch of lag so I had the idea to move to a single image that would go over it. This does mean we have some duplicate data but it speeds it up so much. 
 
 ## ERD
 
