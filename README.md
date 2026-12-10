@@ -9,6 +9,12 @@ The current tools out there for seeing snow levels that I was able to find were 
 
 This tool provides a overlay map with up to 1km resolution on the data. You can click on any cell to get the depth/SWE as well. SNOTEL stations are also displayed and can be selected for more precise measurements. You also can use the timeline feature to view how the snow across the state changes over a set period of time. 
 
+## In action
+![Demo Gif](./images/Snowgif.gif)
+
+This is a short Gif of it in action. Due to gif limits I was only able to show a short part of it.
+
+
 ## What I learned
 
 ### How to deal with larger datasets
