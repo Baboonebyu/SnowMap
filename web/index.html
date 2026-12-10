@@ -6,7 +6,7 @@
   <meta name="theme-color" content="#f4f7f5">
   <title>SnowMap | Utah snowpack</title>
   <link rel="icon" type="image/svg+xml" href="snowmap-icon.svg?v=20261207-6">
-  <link rel="stylesheet" href="styles.css?v=20261207-12">
+  <link rel="stylesheet" href="styles.css?v=20261209-1">
 </head>
 <body>
   <div class="app-shell">
@@ -17,7 +17,7 @@
       </a>
       <nav class="topnav" aria-label="Main navigation">
         <a class="nav-active" href="#map">Explore</a>
-        <a href="#about">About the data</a>
+        <a href="about.html">About the data</a>
       </nav>
       <div class="topbar-status"><span class="status-dot"></span> Utah <span class="status-divider">/</span> Processed data</div>
     </header>
@@ -45,6 +45,17 @@
               <div id="calendar-month-picker" class="calendar-month-picker" hidden><label for="calendar-year">Year</label><select id="calendar-year"></select><div id="calendar-month-options" class="calendar-month-options"></div></div>
               <div class="calendar-weekdays" aria-hidden="true"><span>S</span><span>M</span><span>T</span><span>W</span><span>T</span><span>F</span><span>S</span></div>
               <div id="calendar-days" class="calendar-days"></div>
+            </div>
+          </div>
+          <div class="timeline-control">
+            <div class="timeline-summary"><span>Timeline</span><span id="timeline-date" aria-live="polite">Loading dates…</span></div>
+            <div class="timeline-content">
+              <div class="timeline-range">
+                <div class="timeline-bound"><span>From</span><button id="timeline-start" class="timeline-date-button" type="button" aria-label="Choose timeline start date" aria-haspopup="dialog" aria-controls="date-calendar" disabled>Choose date</button></div>
+                <div class="timeline-bound"><span>Through</span><button id="timeline-end" class="timeline-date-button" type="button" aria-label="Choose timeline end date" aria-haspopup="dialog" aria-controls="date-calendar" disabled>Choose date</button></div>
+              </div>
+              <input id="timeline-slider" type="range" min="0" max="0" value="0" step="1" aria-label="Observation date timeline" disabled>
+              <div class="timeline-actions"><button id="timeline-play" type="button" disabled aria-pressed="false">▶ Play</button><span id="timeline-status" role="status"></span></div>
             </div>
           </div>
 
@@ -110,6 +121,6 @@
   </div>
   <script src="state-boundaries.js?v=20261205-4"></script>
   <script src="config/map-config.local.js"></script>
-  <script src="app.js?v=20261207-14"></script>
+  <script src="app.js?v=20261209-2"></script>
 </body>
 </html>

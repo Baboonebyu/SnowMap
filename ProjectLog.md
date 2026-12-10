@@ -15,4 +15,5 @@
 12/7/26|2 hour|Connected the data to the local site and started using raster overlay to reduce lag|
 12/8/26|3 hour| worked on getting the website hosted and creating all the rasters|
 12/9/26|1 hour|Presenting in class and collaboration|
-12/9/26|1 hour|Had to update the website to use the Mercator. I also added the snotel data to bigquery|
+12/9/26|1.5 hour|Had to update the website to use the Mercator. I also added the snotel data to bigquery|
+12/9/26|||

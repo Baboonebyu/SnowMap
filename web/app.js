@@ -7,7 +7,13 @@ const calendarMonthPicker = document.querySelector('#calendar-month-picker');
 const calendarYearSelect = document.querySelector('#calendar-year');
 const calendarMonthOptions = document.querySelector('#calendar-month-options');
 let availableDates = [];
+let timelinePlaying = false;
+let timelineRunId = 0;
+let timelineStartDate = '';
+let timelineEndDate = '';
+let calendarTarget = 'observation';
 let calendarMonth = null;
+let calendarReturnFocus = dateSelect;
 const refreshButton = document.querySelector('#refresh-data');
 const tooltip = document.querySelector('#map-tooltip');
 const mapCanvas = document.querySelector('#map-canvas');
@@ -15,6 +21,12 @@ const mapElement = document.querySelector('#google-map');
 const stationToggle = document.querySelector('#station-toggle');
 const snowToggle = document.querySelector('#snow-toggle');
 const paletteSelect = document.querySelector('#color-palette-select');
+const timelineSlider = document.querySelector('#timeline-slider');
+const timelinePlayButton = document.querySelector('#timeline-play');
+const timelineStatus = document.querySelector('#timeline-status');
+const timelineDateLabel = document.querySelector('#timeline-date');
+const timelineStartSelect = document.querySelector('#timeline-start');
+const timelineEndSelect = document.querySelector('#timeline-end');
 const sharedParams = new URLSearchParams(window.location.search);
 const sharedMetric = ['depth', 'swe'].includes(sharedParams.get('metric')) ? sharedParams.get('metric') : 'depth';
 const sharedUnit = ['in', 'mm'].includes(sharedParams.get('unit')) ? sharedParams.get('unit') : 'in';
@@ -70,8 +82,8 @@ function initializeGoogleMap() {
     snowOverlay = new google.maps.OverlayView();
     snowOverlay.onAdd = function () {
       this.canvas = document.createElement('canvas');
-      this.canvas.style.cssText = 'position:absolute;left:0;top:0;z-index:1;pointer-events:none';
-      mapElement.appendChild(this.canvas);
+      this.canvas.style.cssText = 'position:absolute;pointer-events:none';
+      this.getPanes().overlayLayer.appendChild(this.canvas);
     };
     snowOverlay.draw = function () { drawSnowOverlay(this); };
     snowOverlay.onRemove = function () { this.canvas.remove(); };
@@ -79,15 +91,13 @@ function initializeGoogleMap() {
     const redrawOverlay = () => requestAnimationFrame(() => {
       if (snowOverlay) drawSnowOverlay(snowOverlay);
     });
-    new ResizeObserver(redrawOverlay).observe(mapElement);
+    new ResizeObserver(() => {
+      const center = googleMap.getCenter();
+      google.maps.event.trigger(googleMap, 'resize');
+      if (center) googleMap.setCenter(center);
+      redrawOverlay();
+    }).observe(mapElement);
     document.addEventListener('fullscreenchange', () => {
-      const fullscreenElement = document.fullscreenElement;
-      const mapIsFullscreen = fullscreenElement &&
-        (fullscreenElement === mapElement || mapElement.contains(fullscreenElement) || fullscreenElement.contains(mapElement));
-      const overlayHost = mapIsFullscreen ? fullscreenElement : mapElement;
-      if (snowOverlay?.canvas && snowOverlay.canvas.parentElement !== overlayHost) {
-        overlayHost.appendChild(snowOverlay.canvas);
-      }
       redrawOverlay();
       setTimeout(redrawOverlay, 250);
     });
@@ -126,9 +136,12 @@ function initializeGoogleMap() {
           });
         return;
       }
-      const stationValue = unit === 'mm' ? station.swe * 25.4 : station.swe;
-      const formattedValue = stationValue.toFixed(1);
-      showTooltip({ clientX: box.left + clicked.x, clientY: box.top + clicked.y }, station.name, `${formattedValue} ${unit} SWE · SNOTEL observation`);
+      const stationValueMm = metric === 'swe' ? station.sweMm : station.depthMm;
+      const stationValue = stationValueMm == null ? null : (unit === 'in' ? stationValueMm / 25.4 : stationValueMm);
+      const formattedValue = Number.isFinite(stationValue) ? stationValue.toFixed(1) : 'No data';
+      const metricName = metric === 'swe' ? 'SWE' : 'Snow depth';
+      showTooltip({ clientX: box.left + clicked.x, clientY: box.top + clicked.y }, station.name,
+        `${formattedValue}${formattedValue === 'No data' ? '' : ` ${unit}`} ${metricName} · SNOTEL observation`);
     });
     googleMap.addListener('idle', hideTooltip);
     document.querySelector('#summary-copy').textContent = 'Click a snow cell or station for details; drag to pan.';
@@ -142,9 +155,12 @@ function initializeGoogleMap() {
 
 function drawSnowOverlay(overlay) {
   const canvas = overlay.canvas;
-  const size = (overlay.canvas.parentElement || mapElement).getBoundingClientRect();
-  const width = Math.max(1, Math.round(size.width));
-  const height = Math.max(1, Math.round(size.height));
+  const mapRect = mapElement.getBoundingClientRect();
+  const paneRect = canvas.parentElement.getBoundingClientRect();
+  const width = Math.max(1, Math.round(mapRect.width));
+  const height = Math.max(1, Math.round(mapRect.height));
+  canvas.style.left = `${mapRect.left - paneRect.left}px`;
+  canvas.style.top = `${mapRect.top - paneRect.top}px`;
   const ratio = window.devicePixelRatio || 1;
   if (canvas.width !== width * ratio || canvas.height !== height * ratio) {
     canvas.width = width * ratio; canvas.height = height * ratio;
@@ -156,6 +172,7 @@ function drawSnowOverlay(overlay) {
   const projection = overlay.getProjection();
   if (!projection) return;
   const pixel = (lon, lat) => projection.fromLatLngToContainerPixel({ lat, lng: lon });
+
   const inverse = (x, y) => ({ lng: (x - 120) / 58 - 117.2, lat: 42.8 - (y - 20) / 75 });
 
   // Keep the SNODAS raster cells inside Utah even when the map is panned or zoomed.
@@ -189,6 +206,7 @@ function drawSnowOverlay(overlay) {
     context.fillStyle = '#fff'; context.fill(); context.lineWidth = 2;
     context.strokeStyle = '#315f6b'; context.stroke();
   });
+
 }
 
 function updateLegendRamp() {
@@ -307,8 +325,9 @@ async function fetchData(date) {
   if (!response.ok) throw new Error(data.error || 'Could not load observations from BigQuery.');
   observationDate = data.date;
   document.querySelector('#selected-date-label').textContent = humanDate(observationDate);
+  syncTimelineToDate(observationDate);
   dailySummary = data;
-  stations = data.stations.map(([name, lon, lat, swe]) => ({ lon, lat, name, swe }));
+  stations = data.stations.map(([name, lon, lat, sweMm, depthMm]) => ({ lon, lat, name, sweMm, depthMm }));
   document.querySelector('#station-count').textContent = stations.length;
   updateView(); renderStations();
 }
@@ -321,6 +340,7 @@ async function loadData() {
   const dates = result.dates;
   if (!dates.length) throw new Error('BigQuery has no SNODAS observation dates yet.');
   availableDates = dates;
+  initializeTimelineRange();
   latestAvailableDate = dates[0];
   document.querySelector('#updated-date').textContent = humanDate(latestAvailableDate);
   observationDate = dates.includes(sharedParams.get('date'))
@@ -332,6 +352,170 @@ async function loadData() {
   if (sharedParams.has('snow')) snowToggle.checked = sharedParams.get('snow') === '1';
   paletteSelect.value = colorScheme;
   await fetchData(observationDate);
+}
+
+function chronologicalDates() {
+  const dates = [...availableDates].reverse();
+  return dates.filter(date => date >= timelineStartDate && date <= timelineEndDate);
+}
+
+function initializeTimelineRange() {
+  const dates = [...availableDates].reverse();
+  const now = new Date();
+  const seasonYear = now.getMonth() >= 9 ? now.getFullYear() : now.getFullYear() - 1;
+  const seasonStart = `${seasonYear}-10-01`;
+  timelineStartDate = dates.find(date => date >= seasonStart) || dates[0];
+  timelineEndDate = dates[dates.length - 1];
+  timelineStartSelect.textContent = humanDate(timelineStartDate);
+  timelineEndSelect.textContent = humanDate(timelineEndDate);
+  timelineStartSelect.disabled = dates.length < 2;
+  timelineEndSelect.disabled = dates.length < 2;
+  updateTimelineRangeControls();
+}
+
+function updateTimelineRangeControls() {
+  const dates = chronologicalDates();
+  timelineSlider.max = String(Math.max(0, dates.length - 1));
+  timelineSlider.disabled = dates.length < 2 || timelinePlaying;
+  timelinePlayButton.disabled = dates.length < 2;
+}
+
+function handleTimelineRangeChange(target, date) {
+  stopTimeline();
+  timelineStatus.textContent = '';
+  if (target === 'start') {
+    timelineStartDate = date;
+    if (timelineStartDate > timelineEndDate) {
+      timelineEndDate = timelineStartDate;
+      timelineEndSelect.textContent = humanDate(timelineEndDate);
+    }
+    timelineStartSelect.textContent = humanDate(timelineStartDate);
+  } else {
+    timelineEndDate = date;
+    if (timelineEndDate < timelineStartDate) {
+      timelineStartDate = timelineEndDate;
+      timelineStartSelect.textContent = humanDate(timelineStartDate);
+    }
+    timelineEndSelect.textContent = humanDate(timelineEndDate);
+  }
+  updateTimelineRangeControls();
+  syncTimelineToDate(observationDate);
+  const dates = chronologicalDates();
+  if (!dates.includes(observationDate)) {
+    const nearestDate = observationDate < dates[0] ? dates[0] : dates[dates.length - 1];
+    timelineDateLabel.textContent = humanDate(nearestDate);
+    timelineStatus.textContent = 'Loading…';
+    fetchData(nearestDate).then(() => { timelineStatus.textContent = ''; }).catch(error => {
+      timelineStatus.textContent = error.message;
+      document.querySelector('#summary-copy').textContent = error.message;
+    });
+  }
+}
+
+function openCalendarFor(target, trigger) {
+  if (!calendarPopover.hidden && calendarTarget === target) {
+    closeCalendar(true);
+    return;
+  }
+  calendarTarget = target;
+  calendarReturnFocus = trigger;
+  const selectedDate = target === 'start' ? timelineStartDate
+    : target === 'end' ? timelineEndDate : observationDate;
+  calendarMonth = new Date(`${selectedDate}T12:00:00`);
+  calendarMonthPicker.hidden = true;
+  calendarDays.hidden = false;
+  document.querySelector('.calendar-weekdays').hidden = false;
+  calendarPopover.hidden = false;
+  dateSelect.setAttribute('aria-expanded', String(target === 'observation'));
+  timelineStartSelect.setAttribute('aria-expanded', String(target === 'start'));
+  timelineEndSelect.setAttribute('aria-expanded', String(target === 'end'));
+  renderCalendar();
+  const selectedDay = calendarDays.querySelector('.calendar-day.selected:not(:disabled)');
+  (selectedDay || calendarDays.querySelector('.calendar-day:not(:disabled)') || document.querySelector('#calendar-month')).focus();
+}
+
+function closeCalendar(restoreFocus = false) {
+  calendarPopover.hidden = true;
+  dateSelect.setAttribute('aria-expanded', 'false');
+  timelineStartSelect.setAttribute('aria-expanded', 'false');
+  timelineEndSelect.setAttribute('aria-expanded', 'false');
+  if (restoreFocus) calendarReturnFocus.focus();
+}
+
+function availableCalendarMonths() {
+  return [...new Set(availableDates.map(day => day.slice(0, 7)))].sort();
+}
+
+function moveCalendarToAvailableMonth(direction) {
+  const months = availableCalendarMonths();
+  const current = `${calendarMonth.getFullYear()}-${String(calendarMonth.getMonth() + 1).padStart(2, '0')}`;
+  let index = months.indexOf(current);
+  if (index < 0) index = months.findIndex(month => month >= current);
+  if (index < 0) index = months.length - 1;
+  const nextMonth = months[index + direction];
+  if (!nextMonth) return null;
+  calendarMonth = new Date(`${nextMonth}-01T12:00:00`);
+  renderCalendar();
+  return calendarDays.querySelector('.calendar-day.selected:not(:disabled)') || calendarDays.querySelector('.calendar-day:not(:disabled)');
+}
+
+function syncTimelineToDate(date) {
+  const dates = chronologicalDates();
+  if (!dates.length) return;
+  let index = dates.indexOf(date);
+  if (index < 0) index = date < dates[0] ? 0 : dates.length - 1;
+  timelineSlider.value = String(index);
+  const progress = dates.length > 1 ? (index / (dates.length - 1)) * 100 : 100;
+  timelineSlider.style.setProperty('--timeline-progress', `${progress}%`);
+  timelineDateLabel.textContent = humanDate(date);
+}
+
+function stopTimeline() {
+  timelinePlaying = false;
+  timelineRunId++;
+  timelinePlayButton.textContent = '▶ Play';
+  timelinePlayButton.setAttribute('aria-pressed', 'false');
+  timelineSlider.disabled = chronologicalDates().length < 2;
+}
+
+function pauseForTimelineDelay(runId) {
+  return new Promise(resolve => window.setTimeout(
+    () => resolve(runId === timelineRunId && timelinePlaying), 500
+  ));
+}
+
+async function playTimeline() {
+  const dates = chronologicalDates();
+  if (dates.length < 2) return;
+  timelinePlaying = true;
+  const runId = ++timelineRunId;
+  timelinePlayButton.textContent = 'Ⅱ Pause';
+  timelinePlayButton.setAttribute('aria-pressed', 'true');
+  timelineSlider.disabled = true;
+  timelineStatus.textContent = 'Loading…';
+  try {
+    let index = dates.indexOf(observationDate);
+    if (index === dates.length - 1) index = -1;
+    while (timelinePlaying && runId === timelineRunId && index < dates.length - 1) {
+      index++;
+      timelineSlider.value = String(index);
+      timelineDateLabel.textContent = humanDate(dates[index]);
+      await fetchData(dates[index]);
+      if (!timelinePlaying || runId !== timelineRunId) return;
+      timelineStatus.textContent = '';
+      if (index < dates.length - 1 && !await pauseForTimelineDelay(runId)) return;
+    }
+  } catch (error) {
+    if (runId === timelineRunId) {
+      timelineStatus.textContent = error.message;
+      document.querySelector('#summary-copy').textContent = error.message;
+    }
+  } finally {
+    if (runId === timelineRunId) {
+      stopTimeline();
+      timelineSlider.disabled = chronologicalDates().length < 2;
+    }
+  }
 }
 
 async function loadStatus() {
@@ -373,12 +557,10 @@ function renderCalendar() {
     month: 'long', year: 'numeric'
   }) + ' ▾';
   document.querySelector('#calendar-month').setAttribute('aria-expanded', String(!calendarMonthPicker.hidden));
-  const previousMonth = new Date(year, month - 1, 1);
-  const nextMonth = new Date(year, month + 1, 1);
-  const firstMonth = new Date(`${availableDates[availableDates.length - 1]}T12:00:00`);
-  const latestMonth = new Date(`${availableDates[0]}T12:00:00`);
-  document.querySelector('#calendar-previous').disabled = previousMonth < new Date(firstMonth.getFullYear(), firstMonth.getMonth(), 1);
-  document.querySelector('#calendar-next').disabled = nextMonth > new Date(latestMonth.getFullYear(), latestMonth.getMonth(), 1);
+  const months = availableCalendarMonths();
+  const monthIndex = months.indexOf(monthKey);
+  document.querySelector('#calendar-previous').disabled = monthIndex <= 0;
+  document.querySelector('#calendar-next').disabled = monthIndex < 0 || monthIndex >= months.length - 1;
   calendarDays.replaceChildren();
   for (let blank = 0; blank < firstWeekday; blank++) {
     const spacer = document.createElement('span');
@@ -394,19 +576,54 @@ function renderCalendar() {
     button.textContent = String(dayNumber);
     button.disabled = !monthDates.includes(day);
     button.setAttribute('aria-label', humanDate(day));
-    button.setAttribute('aria-pressed', String(day === observationDate));
-    if (day === observationDate) button.classList.add('selected');
+    const selectedDate = calendarTarget === 'start' ? timelineStartDate
+      : calendarTarget === 'end' ? timelineEndDate : observationDate;
+    button.setAttribute('aria-pressed', String(day === selectedDate));
+    if (day === selectedDate) button.classList.add('selected');
     if (day === todayKey) {
       button.classList.add('today');
       button.setAttribute('aria-current', 'date');
     }
     if (button.disabled) button.classList.add('unavailable');
     button.addEventListener('click', () => {
-      dateSelect.setAttribute('aria-expanded', 'false');
-      calendarPopover.hidden = true;
-      fetchData(day).catch(error => {
-        document.querySelector('#summary-copy').textContent = error.message;
-      });
+      const target = calendarTarget;
+      closeCalendar(true);
+      if (target === 'start' || target === 'end') handleTimelineRangeChange(target, day);
+      else {
+        stopTimeline();
+        fetchData(day).catch(error => {
+          document.querySelector('#summary-copy').textContent = error.message;
+        });
+      }
+    });
+    button.addEventListener('keydown', event => {
+      const currentDay = Number(button.textContent);
+      let offset = 0;
+      if (event.key === 'ArrowLeft') offset = -1;
+      else if (event.key === 'ArrowRight') offset = 1;
+      else if (event.key === 'ArrowUp') offset = -7;
+      else if (event.key === 'ArrowDown') offset = 7;
+      else if (event.key === 'Home') offset = -((firstWeekday + currentDay - 1) % 7);
+      else if (event.key === 'End') offset = 6 - ((firstWeekday + currentDay - 1) % 7);
+      else if (event.key === 'PageUp' || event.key === 'PageDown') {
+        event.preventDefault();
+        const next = moveCalendarToAvailableMonth(event.key === 'PageUp' ? -1 : 1);
+        next?.focus();
+        return;
+      } else return;
+      event.preventDefault();
+      const targetDay = new Date(year, month, currentDay + offset);
+      const targetKey = `${targetDay.getFullYear()}-${String(targetDay.getMonth() + 1).padStart(2, '0')}-${String(targetDay.getDate()).padStart(2, '0')}`;
+      const forward = offset >= 0;
+      const candidate = availableDates
+        .filter(day => forward ? day >= targetKey : day <= targetKey)
+        .sort((a, b) => forward ? a.localeCompare(b) : b.localeCompare(a))[0];
+      if (!candidate) return;
+      if (candidate.slice(0, 7) !== monthKey) {
+        calendarMonth = new Date(`${candidate.slice(0, 7)}-01T12:00:00`);
+        renderCalendar();
+      }
+      calendarDays.querySelector(`[aria-label="${humanDate(candidate)}"]`)?.focus();
     });
     calendarDays.append(button);
   }
@@ -440,48 +657,89 @@ function renderMonthYearPicker() {
     button.addEventListener('click', () => {
       calendarMonth = new Date(Number(calendarYearSelect.value), month, 1);
       calendarMonthPicker.hidden = true;
+      calendarDays.hidden = false;
+      document.querySelector('.calendar-weekdays').hidden = false;
       renderCalendar();
+      calendarDays.querySelector('.calendar-day.selected:not(:disabled)')?.focus();
     });
     return button;
   }));
 }
 
-calendarYearSelect.addEventListener('change', renderMonthYearPicker);
+calendarYearSelect.addEventListener('change', () => {
+  const yearMonths = availableCalendarMonths().filter(month => month.startsWith(`${calendarYearSelect.value}-`));
+  const preferredMonth = Number(calendarMonth.getMonth() + 1);
+  const chosenMonth = yearMonths.reduce((best, candidate) => {
+    const candidateMonth = Number(candidate.slice(5));
+    return Math.abs(candidateMonth - preferredMonth) < Math.abs(Number(best.slice(5)) - preferredMonth) ? candidate : best;
+  }, yearMonths[0]);
+  calendarMonth = new Date(`${chosenMonth}-01T12:00:00`);
+  renderCalendar();
+  calendarMonthOptions.querySelector('.selected:not(:disabled)')?.focus();
+});
 document.querySelector('#calendar-month').addEventListener('click', () => {
   calendarMonthPicker.hidden = !calendarMonthPicker.hidden;
   calendarDays.hidden = !calendarMonthPicker.hidden;
   document.querySelector('.calendar-weekdays').hidden = !calendarMonthPicker.hidden;
   renderCalendar();
+  if (!calendarMonthPicker.hidden) calendarYearSelect.focus();
+  else document.querySelector('#calendar-month').focus();
 });
+calendarPopover.addEventListener('click', event => event.stopPropagation());
 
 loadData().then(initializeGoogleMap).catch(error => {
   document.querySelector('#summary-copy').textContent = `${error.message} Start the site with python scripts/serve_local.py.`;
 });
 
 dateSelect.addEventListener('click', () => {
-  calendarPopover.hidden = !calendarPopover.hidden;
-  dateSelect.setAttribute('aria-expanded', String(!calendarPopover.hidden));
-  if (!calendarPopover.hidden) renderCalendar();
+  stopTimeline();
+  openCalendarFor('observation', dateSelect);
+});
+timelinePlayButton.addEventListener('click', () => {
+  if (timelinePlaying) {
+    stopTimeline();
+    timelineStatus.textContent = '';
+    return;
+  }
+  playTimeline();
+});
+timelineStartSelect.addEventListener('click', () => {
+  stopTimeline();
+  openCalendarFor('start', timelineStartSelect);
+});
+timelineEndSelect.addEventListener('click', () => {
+  stopTimeline();
+  openCalendarFor('end', timelineEndSelect);
+});
+timelineSlider.addEventListener('input', () => {
+  stopTimeline();
+  timelineStatus.textContent = 'Loading…';
+  const date = chronologicalDates()[Number(timelineSlider.value)];
+  if (!date) return;
+  timelineDateLabel.textContent = humanDate(date);
+  fetchData(date).then(() => { timelineStatus.textContent = ''; }).catch(error => {
+    timelineStatus.textContent = error.message;
+    document.querySelector('#summary-copy').textContent = error.message;
+  });
 });
 document.querySelector('#calendar-previous').addEventListener('click', () => {
-  calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() - 1, 1);
-  renderCalendar();
+  moveCalendarToAvailableMonth(-1);
 });
 document.querySelector('#calendar-next').addEventListener('click', () => {
-  calendarMonth = new Date(calendarMonth.getFullYear(), calendarMonth.getMonth() + 1, 1);
-  renderCalendar();
+  moveCalendarToAvailableMonth(1);
 });
 document.addEventListener('click', event => {
-  if (!event.target.closest('.date-picker')) {
+  if (!calendarPopover.contains(event.target) &&
+      !event.target.closest('.date-picker') && !event.target.closest('.timeline-control')) {
     calendarPopover.hidden = true;
     dateSelect.setAttribute('aria-expanded', 'false');
+    timelineStartSelect.setAttribute('aria-expanded', 'false');
+    timelineEndSelect.setAttribute('aria-expanded', 'false');
   }
 });
 document.addEventListener('keydown', event => {
   if (event.key === 'Escape' && !calendarPopover.hidden) {
-    calendarPopover.hidden = true;
-    dateSelect.setAttribute('aria-expanded', 'false');
-    dateSelect.focus();
+    closeCalendar(true);
   }
 });
 refreshButton.addEventListener('click', () => window.location.reload());

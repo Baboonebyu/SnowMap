@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f4f7f5">
+  <title>About the data | SnowMap</title>
+  <link rel="icon" type="image/svg+xml" href="snowmap-icon.svg?v=20261207-6">
+  <link rel="stylesheet" href="styles.css?v=20261209-1">
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <a class="brand" href="index.html" aria-label="SnowMap home">
+        <svg class="brand-mark" aria-hidden="true" viewBox="0 0 36 30" focusable="false"><circle cx="18" cy="15" r="14" fill="#dcecf6"/><path d="M2 27 9 10l9 13 9-13 7 17H2Z" fill="#2d6f9f"/><path d="m6.8 15.3 2.2-5.3 3.1 4.5-3.1-1.1-1.2 2.5Zm13.2 1.2 5-6.5 3 6.7-3-2-2 2.3Z" fill="#fff"/></svg>
+        <span>snow<span class="brand-light">map</span></span>
+      </a>
+      <nav class="topnav" aria-label="Main navigation">
+        <a href="index.html#map">Explore</a>
+        <a class="nav-active" href="about.html" aria-current="page">About the data</a>
+      </nav>
+      <div class="topbar-status"><span class="status-dot"></span> Utah <span class="status-divider">/</span> Processed data</div>
+    </header>
+
+    <main class="about-page">
+      <section class="about-hero">
+        <p class="eyebrow">SNOWMAP · DATA GUIDE</p>
+        <h1>About the data</h1>
+        <p>Learn about the snowpack estimates and station observations shown on the map.</p>
+      </section>
+      <figure class="about-photo">
+        <img src="snowy-mountain.jpg" alt="Snow-dusted mountain peaks above a forested valley beneath a cloudy sky" fetchpriority="high">
+      </figure>
+      <div class="about-content">
+        <article class="about-card">
+          <span class="about-index">01</span>
+          <div><h2>SNODAS modeled estimates</h2>
+            <p>SNODAS (the Snow Data Assimilation System) provides daily, gridded estimates of snow water equivalent and snow depth. SnowMap displays the grid cells that fall within Utah.</p>
+            <p>These are modeled estimates across an area, not measurements taken at every point. Click a cell to see its location and the selected measurement for that date.</p>
+          </div>
+        </article>
+        <article class="about-card">
+          <span class="about-index">02</span>
+          <div><h2>SNOTEL station observations</h2>
+            <p>SNOTEL is a network of automated snow monitoring stations operated by USDA NRCS. SnowMap shows Utah station observations for snow water equivalent and snow depth as individual map markers.</p>
+            <p>Each marker represents a station location, so its reading describes conditions at that site rather than across a surrounding area. Recent observations may be provisional or later updated by NRCS.</p>
+          </div>
+        </article>
+        <article class="about-card">
+          <span class="about-index">03</span>
+          <div><h2>Measurements and map layers</h2>
+            <p>Snow water equivalent (SWE) is the depth of water that would result if the snow melted. Snow depth is the height of the snow on the ground. Use the measurement and unit controls to switch between SWE and depth, and between inches and millimeters.</p>
+            <p>The SNODAS color layer summarizes the selected measurement across Utah grid cells; station markers show SNOTEL readings. The Utah median and snow-covered-cell count summarize SNODAS cells with a nonzero value for the selected measurement.</p>
+          </div>
+        </article>
+        <article class="about-card" aria-labelledby="data-credits-heading">
+          <span class="about-index">04</span>
+          <div>
+            <h2 id="data-credits-heading">Data credits</h2>
+            <p>SnowMap uses modeled snow estimates from the <a href="https://www.nohrsc2.noaa.gov/archived_data/" target="_blank" rel="noopener noreferrer">NOAA/National Weather Service Snow Data Assimilation System (SNODAS)</a> and station observations from the <a href="https://www.nrcs.usda.gov/state-offices/utah/what-is-a-snotel-station" target="_blank" rel="noopener noreferrer">USDA Natural Resources Conservation Service (NRCS) SNOTEL network</a>.</p>
+          </div>
+        </article>
+      </div>
+      <footer class="page-footer"><span>SnowMap <i>&#183;</i> Utah snow and water data</span><span>Photo &#169; 2026 Benjamin Boone. All rights reserved. Please don't copy or reuse without permission.</span><a href="index.html#map">Explore the map &#8594;</a></footer>
+    </main>
+  </div>
+</body>
+</html>
