@@ -18,3 +18,4 @@
 12/9/26|1.5 hour|Had to update the website to use the Mercator. I also added the snotel data to bigquery|
 12/9/26|1.5 hours|Build the about page and worked on improving things. Also added in the timeline feature and started the readme. |
 12/10/26|2.5 hours|Edited Github Readme, emailed those who might be interested, and added elevation to the Snotel station readouts. Also finally got the crop for the state|
+12/10/26|.5|Explained the project to several people and showed off my work
